@@ -1,6 +1,6 @@
 {
-  "raw_dir": "data/raw",
-  "output_dir": null,
+  "raw_dir": "data",
+  "output_dir": "data/runs",
   "mode": "sample",
   "max_library_records": 200,
   "spark_master": "local[2]",
@@ -17,5 +17,6 @@
   "split_seed": 42,
   "high_playtime_flag_minutes": 1000000,
   "hash_inputs": true,
-  "java_home": null
+  "java_home": null,
+  "hadoop_home": null
 }
