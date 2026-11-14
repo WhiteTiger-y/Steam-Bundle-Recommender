@@ -91,9 +91,35 @@ if __name__ == "__main__":
 # keep prototype overhead bounded; they are configurable for larger runs.
 
 # %%
-def start_spark(config):
+def find_java_home(config):
     if config.get('java_home'):
-        os.environ['JAVA_HOME'] = str(Path(config['java_home']).expanduser())
+        return Path(config['java_home']).expanduser()
+    if os.environ.get('JAVA_HOME'):
+        return Path(os.environ['JAVA_HOME'])
+    # A conda-installed openjdk lives in <env>/Library (Windows) or <env> (Unix).
+    for candidate in [Path(sys.prefix) / 'Library', Path(sys.prefix)]:
+        if (candidate / 'bin' / ('java.exe' if os.name == 'nt' else 'java')).is_file():
+            return candidate
+    raise RuntimeError('Java 17 not found. Install it (e.g. conda install -c conda-forge openjdk=17) '
+                       'or set java_home in config/local.json.')
+
+
+def configure_hadoop(config):
+    # Windows only: Spark needs winutils.exe and hadoop.dll (Hadoop 3.3.x) in <hadoop_home>/bin to write files.
+    if os.name != 'nt':
+        return
+    home = Path(config.get('hadoop_home') or os.environ.get('HADOOP_HOME') or 'C:/hadoop').expanduser()
+    if not (home / 'bin' / 'winutils.exe').is_file():
+        raise RuntimeError(f'winutils.exe not found in {home / "bin"}. Download winutils.exe and hadoop.dll '
+                           'for Hadoop 3.3.x into that folder, or set hadoop_home in config/local.json.')
+    os.environ['HADOOP_HOME'] = str(home)
+    os.environ['PATH'] = str(home / 'bin') + os.pathsep + os.environ['PATH']
+
+
+def start_spark(config):
+    os.environ['JAVA_HOME'] = str(find_java_home(config))
+    os.environ['PATH'] = str(Path(os.environ['JAVA_HOME']) / 'bin') + os.pathsep + os.environ['PATH']
+    configure_hadoop(config)
     os.environ['PYSPARK_PYTHON'] = sys.executable
     os.environ['PYSPARK_DRIVER_PYTHON'] = sys.executable
     os.environ.setdefault('SPARK_LOCAL_IP', '127.0.0.1')
@@ -103,6 +129,9 @@ def start_spark(config):
              .config('spark.sql.shuffle.partitions', config['shuffle_partitions'])
              .config('spark.sql.session.timeZone', 'UTC')
              .getOrCreate())
+    # The JVM reads HADOOP_HOME only at launch; a JVM started earlier in this kernel cannot pick it up.
+    if os.name == 'nt' and not spark._jvm.java.lang.System.getenv('HADOOP_HOME'):
+        raise RuntimeError('This kernel started Spark before HADOOP_HOME was set. Restart the kernel and run all cells.')
     spark.sparkContext.setLogLevel('WARN')
     return spark
 
@@ -263,7 +292,7 @@ def stage_sources(config, run_dir):
                 'sources': {name: fingerprint(path, config['hash_inputs']) for name, path in paths.items()},
                 'counts': {}, 'rules': config}
     selected_users = set()
-    handles = {name: (stage / f'{name}.jsonl').open('w') for name in ['users', 'interactions', 'reviews', 'games', 'quarantine']}
+    handles = {name: (stage / f'{name}.jsonl').open('w', encoding='utf-8') for name in ['users', 'interactions', 'reviews', 'games', 'quarantine']}
 
     def emit(table, row):
         handles[table].write(json.dumps(row, ensure_ascii=False, allow_nan=False)+'\n')
@@ -356,7 +385,7 @@ def stage_sources(config, run_dir):
         after = path.stat()
         if before['bytes'] != after.st_size or before['modified_ns'] != after.st_mtime_ns:
             raise RuntimeError(f'Input changed while reading: {name}. Start a new run.')
-    (run_dir / 'source_manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+    (run_dir / 'source_manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     return stage, manifest
 
 # %%
@@ -719,7 +748,7 @@ if __name__ == "__main__":
                         'A prefix sample is not representative of the full dataset.',
                         'Game metadata eligibility uses heuristics; missing joins are retained.'],
     }
-    (run_dir / 'quality_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    (run_dir / 'quality_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2))
     print('Finished. Outputs:', run_dir)
 
