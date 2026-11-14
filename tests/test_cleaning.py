@@ -122,3 +122,38 @@ def test_percentile_ties_labels_and_missing_evidence(spark, config):
     assert result[('a', '3')].preference_label == 'unknown'
     assert result[('a', '3')].like_value is None
     assert len(result) == train.count()
+
+
+def test_long_playtime_rule_boundaries_and_review_priority(spark, config):
+    cfg = {**config, 'long_playtime_threshold_minutes': 120, 'engagement_percentile_cutoff': 0.6}
+    cases = [
+        # item, minutes, personal rank, game rank, label, source
+        ('fallback_missing_game', 121, 0.61, None, 'inferred_like', 'long_playtime_personal_engagement'),
+        ('fallback_low_game', 180, 0.8, 0.2, 'inferred_like', 'long_playtime_personal_engagement'),
+        ('equal_time', 120, 0.8, None, 'unknown', 'insufficient_evidence'),
+        ('equal_rank', 121, 0.6, None, 'unknown', 'insufficient_evidence'),
+        ('missing_rank', 240, None, 0.9, 'unknown', 'insufficient_evidence'),
+        ('short_but_both', 60, 0.6, 0.6, 'inferred_like', 'both_playtime_signals'),
+        ('both_rules', 180, 0.8, 0.9, 'inferred_like', 'both_playtime_signals'),
+        ('negative_vote', 180, 0.8, 0.9, 'not_like', 'explicit_review'),
+        ('positive_vote', 180, 0.8, None, 'like', 'explicit_review'),
+        ('conflict', 180, 0.8, None, 'unknown', 'unresolved_review_conflict'),
+    ]
+    train = spark.createDataFrame(
+        [('u', item, minutes) for item, minutes, *_ in cases],
+        'user_id string, item_id string, playtime_min long',
+    )
+    signals = spark.createDataFrame(
+        [('u', item, personal, game) for item, _, personal, game, *_ in cases],
+        'user_id string, item_id string, user_engagement_percentile double, game_engagement_percentile double',
+    )
+    reviews = spark.createDataFrame(
+        [('u', 'negative_vote', False, False, True),
+         ('u', 'positive_vote', True, False, True),
+         ('u', 'conflict', None, True, True)],
+        'user_id string, item_id string, review_recommend boolean, review_conflict boolean, has_review boolean',
+    )
+    actual = {r.item_id: (r.preference_label, r.label_source, r.like_value)
+              for r in cleaning.preference_labels(train, signals, reviews, cfg).collect()}
+    values = {'inferred_like': True, 'like': True, 'not_like': False, 'unknown': None}
+    assert actual == {item: (label, source, values[label]) for item, _, _, _, label, source in cases}

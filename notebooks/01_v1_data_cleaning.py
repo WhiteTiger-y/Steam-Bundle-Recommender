@@ -10,15 +10,18 @@
 # related views of the same behavior, not statistically independent evidence.
 #
 # **Labels:** `like` and `not_like` require an explicit review; `inferred_like`
-# requires both qualified playtime percentiles to meet the configured cutoff;
+# requires either both qualified playtime percentiles to meet the cutoff, or
+# playtime and the personal percentile to exceed their respective cutoffs;
 # all remaining cases are `unknown`. Neither low playtime nor no review proves dislike.
 # No field in these inputs establishes game completion.
 #
-# Run cells from top to bottom. The default is a **prefix sample of 200 complete
-# user records**, not a representative random sample. Reviews and metadata are
-# scanned separately; reviews are restricted to the selected library users.
-# Change `mode` to `full` in `config/local.json` for all library records.
-# Raw files are never edited. Every run writes to a new, ignored output directory.
+# Run cells from top to bottom. This computer's `config/local.json` selects
+# **full mode**; the portable example uses a prefix sample of 200 complete user
+# records for a quick integration check. In sample mode, reviews are restricted
+# to the selected library users.
+# Raw files are never edited. By default, each run writes to a new timestamped
+# subdirectory under `cleaned_data/` inside the raw data folder. Set `output_dir`
+# in the local config to choose another destination.
 
 # %% [markdown]
 # ## 1. Import dependencies and locate the project
@@ -62,15 +65,20 @@ def load_config(root):
         raise ValueError('mode must be sample or full')
     for key in ['max_library_records', 'min_user_played_games', 'min_game_players',
                 'min_split_played_games', 'shuffle_partitions', 'max_line_bytes',
-                'max_ast_nodes', 'max_nesting_depth']:
+                'max_ast_nodes', 'max_nesting_depth', 'long_playtime_threshold_minutes']:
         if type(config[key]) is not int or config[key] < 1:
             raise ValueError(f'{key} must be a positive integer')
     if config['min_split_played_games'] < 3:
         raise ValueError('The split needs at least three played games: train, validation, and test.')
     if not 0 < config['engagement_percentile_cutoff'] < 1:
         raise ValueError('engagement_percentile_cutoff must be between zero and one')
-    for key in ['raw_dir', 'output_dir']:
-        config[key] = str((root / Path(config[key])).resolve())
+    raw_dir = (root / Path(config['raw_dir']).expanduser()).resolve()
+    output_dir = config.get('output_dir')
+    config['raw_dir'] = str(raw_dir)
+    config['output_dir'] = str(
+        (root / Path(output_dir).expanduser()).resolve() if output_dir is not None
+        else raw_dir / 'cleaned_data'
+    )
     return config
 
 # %%
@@ -89,6 +97,8 @@ if __name__ == "__main__":
 # Java and Python worker paths are configured before starting Spark. The project
 # virtual environment is used for Python workers. Small local partition counts
 # keep prototype overhead bounded; they are configurable for larger runs.
+# Use a macOS UTF-8 locale before the JVM starts so Hadoop can write paths
+# containing non-ASCII characters.
 
 # %%
 def start_spark(config):
@@ -97,6 +107,8 @@ def start_spark(config):
     os.environ['PYSPARK_PYTHON'] = sys.executable
     os.environ['PYSPARK_DRIVER_PYTHON'] = sys.executable
     os.environ.setdefault('SPARK_LOCAL_IP', '127.0.0.1')
+    if sys.platform == 'darwin':
+        os.environ['LC_ALL'] = 'en_US.UTF-8'
     spark = (SparkSession.builder.appName('SteamV1Cleaning')
              .master(config['spark_master'])
              .config('spark.driver.memory', config['driver_memory'])
@@ -259,7 +271,8 @@ def stage_sources(config, run_dir):
     stage.mkdir()
     names = ['australian_users_items.json', 'australian_user_reviews.json', 'steam_games.json']
     paths = {name: source_path(config['raw_dir'], name) for name in names}
-    manifest = {'mode': config['mode'], 'sample_policy': 'prefix_complete_user_records',
+    manifest = {'mode': config['mode'],
+                'sample_policy': 'prefix_complete_user_records' if config['mode'] == 'sample' else 'all_source_records',
                 'sources': {name: fingerprint(path, config['hash_inputs']) for name, path in paths.items()},
                 'counts': {}, 'rules': config}
     selected_users = set()
@@ -306,6 +319,8 @@ def stage_sources(config, run_dir):
             if config['mode'] == 'sample' and count >= config['max_library_records']:
                 stats['stopped_at_sample_limit'] = True
                 break
+            if count % 10000 == 0:
+                print(f'Staged {count:,} library records', flush=True)
 
         name = names[1]
         stats = manifest['counts'][name] = {}
@@ -384,6 +399,7 @@ def staging_tables(spark, stage):
 
 def checkpoint(df, directory, name):
     path = directory / name
+    print(f'Writing {directory.name}/{name}', flush=True)
     df.write.mode('errorifexists').parquet(str(path))
     return df.sparkSession.read.parquet(str(path))
 
@@ -628,6 +644,12 @@ if __name__ == "__main__":
 # and a 0.60 percentile cutoff. These are validation hypotheses, not established
 # optimal values or cleaning/deletion rules. The minute threshold is the smallest
 # observed time that satisfies the **same rank-based rule**, not a separate quantile.
+#
+# Without an explicit vote, a second rule infers a positive for playtime above
+# 120 minutes and a personal percentile strictly above the configured cutoff.
+# This path does not require a game-relative score. The two-hour mark is a
+# behavioral heuristic inspired by Steam's standard refund policy, not evidence
+# of purchase, refund eligibility, or enjoyment.
 
 # %%
 def engagement_signals(train, users, config):
@@ -651,16 +673,20 @@ def preference_labels(train, signals, train_reviews, config):
     result = result.fillna(False, subset=['has_review', 'review_conflict'])
     high = ((F.col('user_engagement_percentile') >= config['engagement_percentile_cutoff']) &
             (F.col('game_engagement_percentile') >= config['engagement_percentile_cutoff']))
+    long_personal = ((F.col('playtime_min') > config['long_playtime_threshold_minutes']) &
+                     (F.col('user_engagement_percentile') > config['engagement_percentile_cutoff']))
     return (result.withColumn('preference_label',
                 F.when(F.col('review_conflict'), 'unknown')
                  .when(F.col('review_recommend') == True, 'like')
                  .when(F.col('review_recommend') == False, 'not_like')
-                 .when(high, 'inferred_like').otherwise('unknown'))
+                 .when(high | long_personal, 'inferred_like').otherwise('unknown'))
             .withColumn('like_value', F.when(F.col('preference_label').isin('like', 'inferred_like'), F.lit(True))
                         .when(F.col('preference_label') == 'not_like', F.lit(False)).otherwise(F.lit(None).cast('boolean')))
             .withColumn('label_source', F.when(F.col('review_conflict'), 'unresolved_review_conflict')
                         .when(F.col('review_recommend').isNotNull(), 'explicit_review')
-                        .when(F.col('preference_label') == 'inferred_like', 'both_playtime_signals').otherwise('insufficient_evidence'))
+                        .when(high, 'both_playtime_signals')
+                        .when(long_personal, 'long_playtime_personal_engagement')
+                        .otherwise('insufficient_evidence'))
             .withColumn('review_playtime_inconsistency', F.coalesce((F.col('review_recommend') == True) & (F.col('playtime_min') == 0), F.lit(False)))
             .withColumn('data_scope', F.lit('train_only')))
 
@@ -708,6 +734,7 @@ if __name__ == "__main__":
         'run_id': run_id, 'mode': config['mode'], 'quality': quality,
         'split_counts': {r['split']: r['count'] for r in assignments.groupBy('split').count().collect()},
         'label_counts': {r['preference_label']: r['count'] for r in preferences.groupBy('preference_label').count().collect()},
+        'label_source_counts': {r['label_source']: r['count'] for r in preferences.groupBy('label_source').count().collect()},
         'signal_availability': preferences.agg(
             F.count('*').alias('train_pairs'),
             F.count('user_engagement_percentile').alias('personal_signal_pairs'),
@@ -741,6 +768,7 @@ if __name__ == "__main__":
 #
 # - [UCSD Steam data](https://cseweb.ucsd.edu/~jmcauley/datasets.html#steam_data)
 # - [Spark percent_rank](https://spark.apache.org/docs/3.5.7/api/python/reference/pyspark.sql/api/pyspark.sql.functions.percent_rank.html)
+# - [Steam refund policy](https://store.steampowered.com/steam_refunds/)
 #
 # Compare plain playtime, personal normalization, game normalization, and the
 # combined signals on identical frozen splits and candidate policies. Tune

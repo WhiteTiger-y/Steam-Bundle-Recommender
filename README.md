@@ -32,14 +32,15 @@ source folder. Source files are read in place, not copied or changed.
 
 ## First run
 
-The default is `mode: "sample"`, with 200 complete library records. It is a prefix
-sample for checking integration, not a representative sample for research.
-Metadata is scanned in full; V1 reviews are scanned and restricted to the selected
-library users. This preserves whole per-record libraries, including unplayed games.
+The local configuration on this computer uses `mode: "full"` to process all
+records from the three V1 input files. The portable example uses `mode: "sample"`,
+with the first 200 complete library records for a quick integration check.
+In sample mode, metadata is scanned in full and V1 reviews are restricted to
+the selected library users.
 
-For all library records, change `mode` to `"full"`. An output run has a unique
-directory under `data/runs/`; previous runs are not overwritten. Full-data execution
-has not been assumed to pass merely because a sample passes.
+With `output_dir: null`, each run writes to `cleaned_data/<run_id>/` inside the
+configured raw data folder. Set `output_dir` to an explicit path to override
+this destination. Original files and prior runs are left untouched.
 
 Run the same pipeline without the notebook UI:
 
@@ -78,15 +79,25 @@ Signals are computed on training-visible data only:
 3. Explicit V1 `recommend` choice.
 
 Equal times receive equal ranks. Defaults require 10 played games per user and 20
-positive players per game. A percentile of at least 0.60 on **both** qualified
-signals generates an inferred positive when no explicit vote is available.
+positive players per game. With no explicit vote or unresolved review conflict,
+either of these rules generates an inferred positive:
+
+- Both engagement percentiles are at least `engagement_percentile_cutoff` (0.60).
+- Playtime exceeds `long_playtime_threshold_minutes` (120 minutes) and the
+  personal percentile exceeds `engagement_percentile_cutoff`. This rule does
+  not require a game-relative score. The duration is a behavioral threshold
+  inspired by [Steam's refund policy](https://store.steampowered.com/steam_refunds/),
+  not proof of refund eligibility or enjoyment.
+
+The label source distinguishes the rules. When both apply, the two-percentile
+rule takes priority so newly covered records can be counted separately.
 These parameters are validation hypotheses, not data deletion criteria.
 
 | Label | Meaning |
 |---|---|
 | `like` | Explicit positive review |
 | `not_like` | Explicit negative review |
-| `inferred_like` | Both qualified engagement signals meet the cutoff |
+| `inferred_like` | Either playtime-based rule passes without an explicit vote |
 | `unknown` | Insufficient evidence or unresolved conflicting reviews |
 
 Explicit votes take priority over playtime. A zero-minute positive review is kept

@@ -1,6 +1,6 @@
 {
   "raw_dir": "data/raw",
-  "output_dir": "data/runs",
+  "output_dir": null,
   "mode": "sample",
   "max_library_records": 200,
   "spark_master": "local[2]",
@@ -12,6 +12,7 @@
   "min_user_played_games": 10,
   "min_game_players": 20,
   "engagement_percentile_cutoff": 0.6,
+  "long_playtime_threshold_minutes": 120,
   "min_split_played_games": 5,
   "split_seed": 42,
   "high_playtime_flag_minutes": 1000000,
