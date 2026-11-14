@@ -47,6 +47,26 @@ Run the same pipeline without the notebook UI:
 .venv/bin/python notebooks/01_v1_data_cleaning.py
 ```
 
+## Exploring the raw files
+
+`notebooks/eda/` has one notebook per raw file in `data/`, each charting that
+file on its own:
+
+| Notebook | File |
+|---|---|
+| `eda_steam_games.ipynb` | `steam_games.json.gz` |
+| `eda_bundle_data.ipynb` | `bundle_data.json.gz` |
+| `eda_australian_users_items.ipynb` | `australian_users_items.json.gz` |
+| `eda_australian_user_reviews.ipynb` | `australian_user_reviews.json.gz` |
+| `eda_steam_reviews.ipynb` | `steam_reviews.json.gz` |
+
+They need `pandas` and `matplotlib` (in `requirements.txt`) but not Spark or
+Java. Shared loading and chart helpers live in `notebooks/eda/steam_eda.py`.
+The raw files are read in place. The two large files are scanned once (about
+2 minutes for `australian_users_items`, 5 to 10 for `steam_reviews`) and the
+reduced tables are cached in `data/cache/`; set `REFRESH_CACHE = True` in the
+notebook, or delete the cache file, to rebuild.
+
 ## Cleaning decisions
 
 - Parse bounded JSON or Python literals using `ast.literal_eval`, never `eval`.
