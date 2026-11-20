@@ -188,7 +188,7 @@ def aus_review_stats(refresh=False):
 # ---------------------------------------------------------------------------
 
 # Genres that mark software rather than games: the eight used for
-# `recommendation_eligible` in notebooks/01_v1_data_cleaning.py, plus Photo Editing.
+# `recommendation_eligible` in the cleaning pipeline (notebooks/01_v1_data_cleaning.py on main), plus Photo Editing.
 SOFTWARE_GENRES = {'Utilities', 'Design & Illustration', 'Animation & Modeling', 'Audio Production',
                    'Video Production', 'Software Training', 'Web Publishing', 'Education', 'Photo Editing'}
 # Whole words that mark test builds, servers, demos, extras and hardware rather than games.

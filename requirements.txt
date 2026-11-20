@@ -1,12 +1,7 @@
-pyspark==3.5.7
 jupyterlab>=4.4,<5
-ipykernel>=6.29,<7
-nbformat>=5.10,<6
-nbclient>=0.10,<0.11
-pytest>=8,<9
-# Exploratory notebooks in notebooks/eda/
-pandas>=2.1,<3
+ipykernel>=6.29,<8
+numpy>=1.26
+pandas>=2.1,<4
 matplotlib>=3.8,<4
 # Parquet output of notebooks/relations_of_data/06_hidden_gems
 pyarrow>=15,<25
-

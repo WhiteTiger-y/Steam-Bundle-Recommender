@@ -1,14 +1,8 @@
 .venv/
 .idea/
+.vscode/
 __pycache__/
-.pytest_cache/
 .ipynb_checkpoints/
 .DS_Store
-config/local.json
 data/
-artifacts/
 *.log
-spark-warehouse/
-metastore_db/
-derby.log
-
