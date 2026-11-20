@@ -17,15 +17,17 @@ python3 -m venv .venv
 .venv/bin/python -m ipykernel install --prefix .venv --name steam-bundles --display-name "Steam Bundles (.venv)"
 ```
 
-Copy `config/local.example.json` to `config/local.json`. Set `raw_dir` to the
-directory containing these files, either plain or gzip-compressed:
+Copy `config/local.example.json` to `config/local.json` to override the defaults.
+Place the files below in `data/raw/`, or set `raw_dir` to their directory.
+Plain and gzip-compressed files are supported:
 
 - `australian_users_items.json` / `.json.gz`
 - `australian_user_reviews.json` / `.json.gz`
 - `steam_games.json` / `.json.gz`
 
-Set `java_home` if Java 17 is not already selected in the environment. The local
-configuration is ignored by Git. `STEAM_RAW_DIR` can also override the input path.
+Java is selected from `java_home`, `JAVA_HOME`, the Python environment, or
+`PATH`, in that order. The local configuration is ignored by Git.
+`STEAM_RAW_DIR` can also override the input path.
 
 The local configuration supplied on this computer already points to the existing
 source folder. Source files are read in place, not copied or changed.

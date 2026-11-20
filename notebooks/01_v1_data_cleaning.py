@@ -38,6 +38,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -102,6 +103,7 @@ if __name__ == "__main__":
 
 # %%
 def find_java_home(config):
+    """Return a Java home, or None to let Spark launch Java from PATH."""
     if config.get('java_home'):
         return Path(config['java_home']).expanduser()
     if os.environ.get('JAVA_HOME'):
@@ -110,8 +112,11 @@ def find_java_home(config):
     for candidate in [Path(sys.prefix) / 'Library', Path(sys.prefix)]:
         if (candidate / 'bin' / ('java.exe' if os.name == 'nt' else 'java')).is_file():
             return candidate
+    if shutil.which('java'):
+        # A PATH entry may be a symlink or launcher, not part of a JDK home.
+        return None
     raise RuntimeError('Java 17 not found. Install it (e.g. conda install -c conda-forge openjdk=17) '
-                       'or set java_home in config/local.json.')
+                       'and add java to PATH, or set java_home in config/local.json.')
 
 
 def configure_hadoop(config):
@@ -127,8 +132,10 @@ def configure_hadoop(config):
 
 
 def start_spark(config):
-    os.environ['JAVA_HOME'] = str(find_java_home(config))
-    os.environ['PATH'] = str(Path(os.environ['JAVA_HOME']) / 'bin') + os.pathsep + os.environ['PATH']
+    java_home = find_java_home(config)
+    if java_home is not None:
+        os.environ['JAVA_HOME'] = str(java_home)
+        os.environ['PATH'] = str(java_home / 'bin') + os.pathsep + os.environ.get('PATH', '')
     configure_hadoop(config)
     os.environ['PYSPARK_PYTHON'] = sys.executable
     os.environ['PYSPARK_DRIVER_PYTHON'] = sys.executable

@@ -1,6 +1,6 @@
 {
-  "raw_dir": "data",
-  "output_dir": "data/runs",
+  "raw_dir": "data/raw",
+  "output_dir": null,
   "mode": "sample",
   "max_library_records": 200,
   "spark_master": "local[2]",
