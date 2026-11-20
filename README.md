@@ -70,6 +70,26 @@ The raw files are read in place. The two large files are scanned once (about
 reduced tables are cached in `data/cache/`; set `REFRESH_CACHE = True` in the
 notebook, or delete the cache file, to rebuild.
 
+## Relations between the files
+
+`notebooks/relations_of_data/` joins the files per game (store data plus
+per-game summaries of reviews and ownership) and measures how they relate.
+Run them after the EDA notebooks; they reuse the EDA caches (or scan the raw
+files themselves if the caches are missing).
+
+| Notebook | Question |
+|---|---|
+| `01_store_vs_reviews.ipynb` | Which store traits go with more reviews, more hours, etc.? Plus every column against every other |
+| `02_genres_tags_vs_reviews.ipynb` | Which genres and tags go with longer or shorter play? |
+| `03_genre_pairs.ipynb` | Which genres appear together, and how genres mix inside real bundles |
+| `04_sentiment_vs_price.ipynb` | Do pricier games get better review labels? |
+| `05_what_goes_unplayed.ipynb` | Which kinds of games our Australian users own but never play |
+| `06_hidden_gems.ipynb` | Good games that few of our users own; saves `data/cache/hidden_gems.parquet` (quality score, gem score, `is_gem` per game) for the recommender |
+
+Correlations are Spearman (rank based) on games with at least 30 reviews or
+owners, shown raw and with popularity removed (partial correlation). Values
+between -0.1 and 0.1 are treated as no relationship.
+
 ## Cleaning decisions
 
 - Parse bounded JSON or Python literals using `ast.literal_eval`, never `eval`.
