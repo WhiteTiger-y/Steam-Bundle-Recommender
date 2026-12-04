@@ -1,36 +1,74 @@
-# Steam Bundle Recommender: Exploratory Data Analysis
+# Steam Bundle Recommender
 
-This branch (`eda`) holds the exploratory analysis for our Steam bundle
-recommender (UCSD Steam data). It answers two questions before any model is
-built:
+A bundle recommender for Steam players, built on the UCSD Steam data with
+PySpark. The repository has three parts:
 
-1. **What is in each data file?** One notebook per raw file (`notebooks/eda/`).
-2. **How do the files relate to each other?** Correlations across files and a
-   hidden-gem score (`notebooks/relations_of_data/`).
-
-The cleaning pipeline (PySpark, train/validation/test split) lives on `main`.
+1. **Cleaning pipeline** (`cleaning/`): three notebooks run in order. Game
+   cleaning and user cleaning are separate steps.
+2. **Evaluation harness** (`evaluation/`): one way to score every recommender
+   on the frozen split, with popularity baselines.
+3. **Exploratory analysis** (`notebooks/`): what is in each file and how the
+   files relate.
 
 ## Contents
 
 ```
+cleaning/
+├── common.py                 shared config, Spark session, parsing, run folders
+├── game_rules.py             the one rule for "is this item a game?"
+├── 01_load_sources.ipynb     raw files -> staging/, canonical/ (no cleaning decisions)
+├── 02_game_cleaning.ipynb    canonical/ -> games/      what each item is; one row per game
+└── 03_user_cleaning.ipynb    canonical/ + games/ -> features/   split, preferences, genre taste, tiers
+evaluation/
+├── harness.py                metrics, answer sets, popularity recommenders
+└── 01_popularity_baselines.ipynb
 notebooks/
-├── eda/                          one notebook per raw data file
-│   ├── steam_eda.py              shared loading, caching and chart helpers
-│   ├── eda_steam_games.ipynb
-│   ├── eda_bundle_data.ipynb
-│   ├── eda_australian_users_items.ipynb
-│   ├── eda_australian_user_reviews.ipynb
-│   └── eda_steam_reviews.ipynb
-└── relations_of_data/            how the files relate (one row per game)
-    ├── relations.py              per-game tables, correlation measures, heatmaps
-    ├── 01_store_vs_reviews.ipynb
-    ├── 02_genres_tags_vs_reviews.ipynb
-    ├── 03_genre_pairs.ipynb
-    ├── 04_sentiment_vs_price.ipynb
-    ├── 05_what_goes_unplayed.ipynb
-    └── 06_hidden_gems.ipynb
-requirements.txt
+├── eda/                      one notebook per raw data file
+└── relations_of_data/        how the files relate (one row per game)
+config/local.example.json     every setting; copy to config/local.json to override
+tests/                        pytest, one file per step
+tools/                        build notebooks from their .py sources; execute them
+docs/                         design notes and plans (Word)
 ```
+
+## Running the pipeline
+
+1. Put `australian_users_items.json(.gz)`, `australian_user_reviews.json(.gz)`
+   and `steam_games.json(.gz)` in the folder named by `raw_dir`.
+2. `pip install -r requirements.txt` (Python 3.10+, Java 17 for Spark).
+3. Create `config/local.json` with your overrides, for example
+   `{"raw_dir": "data", "mode": "full"}`. The example config runs a quick
+   sample of 200 players.
+4. Run `cleaning/01`, `02`, `03`, then `evaluation/01`. Each run writes to a new
+   timestamped folder under `<raw_dir>/cleaned_data/`; steps 2 and 3 continue
+   the newest run (or the one named by `run_id`). Re-running a step clears its
+   own outputs and everything after it.
+
+From the command line: `python tools/validate_notebook.py` executes all
+notebooks in order; `python -m pytest tests` runs the tests. The `.ipynb` files
+are generated from the `.py` files next to them with
+`python tools/build_notebook.py`; edit the `.py` files.
+
+### What each step decides
+
+| Step | Main rules |
+|---|---|
+| Game cleaning | A role per item (game, test/beta, tool, software, DLC, media); app IDs with identical owners merged into one game; only games released before the August 2016 snapshot can be recommended; one `list_price` (0 for free games); genres fall back to tags |
+| User cleaning | Games only, one row per (player, game); one validation and one test game per player with 5+ played games; preference labels and 0-1 confidence weights from training data; genre exposure and satisfaction scores; `user_tier` and `eval_group`; an answer key with `can_recommend` and `strong_target` |
+| Evaluation | Hit rate and NDCG at 10/20/50 on all, recommendable and strong hidden games, by player group (3-9, 10-19, 20+ training games); coverage, little-known share, novelty |
+
+In `features/`, `item_id` is the game group ID: the canonical Steam app ID of
+a game, with its twins merged into it. Models must read only
+`features/train_visible_*`, `preference_signals`, `user_genre_scores` and the
+training columns of `user_tiers`.
+
+## Exploratory analysis
+
+The EDA notebooks answer two questions before any model is built:
+
+1. **What is in each data file?** One notebook per raw file (`notebooks/eda/`).
+2. **How do the files relate to each other?** Correlations across files and a
+   hidden-gem score (`notebooks/relations_of_data/`).
 
 ### Per-file EDA (`notebooks/eda/`)
 
@@ -57,7 +95,7 @@ Correlations are Spearman (rank based), shown both raw and with popularity
 removed (partial correlation). Values between -0.1 and 0.1 are treated as no
 relationship.
 
-## Main findings
+## Main EDA findings
 
 - **Ownership is not play.** 36% of owned games have zero playtime and 19% of
   users have an empty library. A typical game is owned but never started by
@@ -76,7 +114,7 @@ relationship.
 - **Bundles are mixed.** Only part of `bundle_data` is pure game bundles; many
   are game + DLC packs, soundtrack editions or video episodes.
 
-## Setup
+## EDA setup
 
 1. Put the five raw files in `data/` (the folder is ignored by Git):
    `steam_games.json.gz`, `bundle_data.json.gz`,
@@ -91,9 +129,9 @@ relationship.
 
 3. Open a notebook from its own folder and run all cells.
 
-No Spark or Java is needed on this branch.
+The EDA notebooks need no Spark or Java.
 
-## Running order and caches
+## EDA running order and caches
 
 Raw files are read in place and never modified. Slow scans are cached in
 `data/cache/`:
@@ -118,4 +156,6 @@ scan the raw files themselves if the caches are missing). Set
 - `steam_reviews` comes from Steam users worldwide, not from our Australian
   users.
 - These notebooks describe the **full snapshot**. Features for evaluated models
-  must be rebuilt from training-visible data only (see the pipeline on `main`).
+  come from training-visible data only (`cleaning/03_user_cleaning`).
+- The EDA notebooks still use their own copy of the game rules; switching them
+  to `cleaning/game_rules.py` and the pipeline tables is a pending task.

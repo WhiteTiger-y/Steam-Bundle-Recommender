@@ -5,8 +5,9 @@ pandas>=2.1,<4
 matplotlib>=3.8,<4
 # Parquet output of notebooks/relations_of_data/06_hidden_gems
 pyarrow>=15,<25
-# Cleaning pipeline (notebooks/01_v1_data_cleaning) and its tests
+# Cleaning pipeline (cleaning/), evaluation harness (evaluation/) and their tests
 pyspark==3.5.7
+setuptools  # pyspark.ml imports distutils, removed in Python 3.12
 nbformat>=5.10,<6
 nbclient>=0.10,<0.11
 pytest>=8,<9
