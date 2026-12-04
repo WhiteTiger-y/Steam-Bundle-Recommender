@@ -6,3 +6,9 @@ __pycache__/
 .DS_Store
 data/
 *.log
+.pytest_cache/
+config/local.json
+artifacts/
+spark-warehouse/
+metastore_db/
+derby.log
