@@ -4,13 +4,18 @@ Every item gets a role, checked in this order:
 
 1. ``dlc``       the store marks it as Downloadable Content
 2. ``software``  one of its store genres is a software genre
-3. a name rule:  whole words in the name, case-insensitive, unless the name is a
-   known game that only looks like a non-game (``NAME_EXCEPTIONS``)
+3. a name rule:  whole words in the name, case-insensitive
    - ``test_or_beta``  test builds, betas, demos, benchmarks, unstable branches
    - ``tool``          SDKs, servers, editors, tutorials, hardware apps
    - ``dlc``           soundtracks and other extras
    - ``media``         videos: web series, player profiles, commentaries
 4. ``game``      everything else, including owned items with no store metadata
+
+Rules make mistakes both ways (DLC Quest is a game; a web series has no
+telltale word). Known mistakes are corrected by app ID in
+``cleaning/reference/item_role_overrides.csv``, which step 2 applies last.
+Do not fix them with broad words such as "modeling": those would remove real
+games.
 
 Patterns use syntax that Python ``re`` and Spark (Java) regular expressions
 read the same way. "Test Drive" is a racing series, so "test" followed by
@@ -32,9 +37,6 @@ NAME_RULES = (
     ('media', r'web series|player profiles?|streaming|trailer|commentary|the making of'),
 )
 
-# Real games whose names trip a name rule (found by reviewing the most-owned matches).
-NAME_EXCEPTIONS = (r"^DLC Quest\b", r"Editor's Choice Edition", r"The Paint Gun Testing Initiative")
-
 DLC_SPEC = 'Downloadable Content'
 
 
@@ -42,14 +44,8 @@ def _pattern(words):
     return r'(?i)\b(?:' + words + r')\b'
 
 
-def _exceptions():
-    return '(?i)(?:' + '|'.join(NAME_EXCEPTIONS) + ')'
-
-
 def name_role(name):
     """Role implied by the name alone, or None (pure Python, for notebooks and tests)."""
-    if name and re.search(_exceptions(), name):
-        return None
     for role, words in NAME_RULES:
         if name and re.search(_pattern(words), name):
             return role
@@ -64,7 +60,6 @@ def role_columns(name='name', genres='genres', specs='specs'):
                     F.lit('dlc_spec'))
     reason = reason.when(F.size(F.array_intersect(F.coalesce(F.col(genres), F.array().cast('array<string>')),
                                                   software)) > 0, F.lit('software_genre'))
-    reason = reason.when(name_col.rlike(_exceptions()), F.lit('none'))
     for role, words in NAME_RULES:
         reason = reason.when(name_col.rlike(_pattern(words)), F.lit(f'name:{role}'))
     reason = reason.otherwise(F.lit('none'))

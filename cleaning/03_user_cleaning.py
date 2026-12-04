@@ -85,7 +85,7 @@ def game_interactions(interactions, catalog, groups):
         bool_any('high_playtime_flag').alias('high_playtime_flag'),
         bool_any('recent_exceeds_lifetime').alias('recent_exceeds_lifetime'))
     meta = groups.select('game_group_id', 'name', F.col('genres_clean').alias('genres'), 'tags', 'can_recommend',
-                         'metadata_available')
+                         'can_bundle', 'metadata_available', 'co_owned_set_id')
     return (merged.join(meta, 'game_group_id').withColumnRenamed('game_group_id', 'item_id')
             .withColumn('playtime_partial', (F.col('_known') > 0) & (F.col('_known') < F.col('source_item_count')))
             .withColumn('play_status', F.when(F.col('playtime_min').isNull(), 'unknown')
@@ -134,15 +134,21 @@ if __name__ == "__main__":
 # Eligible players have at least `min_split_played_games` played games.
 # Deterministic hashing picks one validation game and one test game per eligible
 # player; all other ownership, including zero and unknown playtime, stays in
-# train. Players with conflicting Steam IDs are not eligible. Because twins are
-# merged, a hidden game can no longer have a copy of itself in training.
+# train. Players with conflicting Steam IDs are not eligible.
+#
+# Games in a co-owned set (step 2: different games always handed out together)
+# are never hidden: they all stay in training, on the same side of the split, so
+# a hidden game cannot be read off a companion that came in the same package.
+# App IDs of one game were already merged, so a hidden game cannot have a copy
+# of itself in training either.
 #
 # This is historical reconstruction, not purchase forecasting.
 
 # %%
 def make_split(interactions, users, config):
     visible = interactions.join(users.select('user_id', 'identity_conflict'), 'user_id')
-    positive = visible.filter((F.col('playtime_min') > 0) & ~F.col('identity_conflict'))
+    positive = visible.filter((F.col('playtime_min') > 0) & ~F.col('identity_conflict')
+                              & F.col('co_owned_set_id').isNull())
     sizes = positive.groupBy('user_id').count().filter(F.col('count') >= config['min_split_played_games'])
     order = Window.partitionBy('user_id').orderBy(F.sha2(F.to_json(F.struct(
         F.col('user_id'), F.col('item_id'), F.lit(config['split_seed']).alias('seed'))), 256), 'item_id')
@@ -335,17 +341,27 @@ if __name__ == "__main__":
 # %% [markdown]
 # ## 7. Player tiers
 #
-# Two columns per player, used to pick a recommendation strategy and to report
-# results by group:
+# The same tiers from two histories, plus an evaluation group:
 #
-# - **`user_tier`** (serving): from the player's whole game library.
-#   `no_games` (empty library), `unplayed_library` (owns games, played none),
-#   `cold` (fewer than the first `user_tier_edges` value played), `medium`,
-#   `warm` (at least the second value). A cold player gets mostly content and
-#   popularity; a warm player mostly collaborative filtering.
-# - **`eval_group`** (evaluation): for players in the split only, from their
-#   **training** history: by default 3-9, 10-19 and 20+ played games. No test
-#   player has fewer than 3, so truly cold players are simulated with fold-in.
+# | Column | History | Use |
+# |---|---|---|
+# | `train_user_tier` | training games only | **anything evaluated**: choosing a model or blend weight per player |
+# | `library_user_tier` | whole game library, hidden games included | serving a live player only; never in evaluation |
+# | `eval_group` | training games, split players only | reporting results: by default 3-9, 10-19 and 20+ |
+#
+# Tiers: `no_games` (no games), `unplayed_library` (owns games, played none),
+# `cold` (fewer than the first `user_tier_edges` value played), `medium`,
+# `warm` (at least the second value). A cold player gets mostly content and
+# popularity; a warm player mostly collaborative filtering. The two tiers
+# differ for players near an edge, because two of their games are hidden.
+#
+# `has_personal_percentile` says whether the player has at least
+# `min_user_played_games` training games, the minimum for the personal
+# (user-relative) percentile. A player can be in the split with only 3, so
+# some evaluated players have no personal signal; their preferences come from
+# the game-relative percentile and reviews, and models need a fallback for
+# them (content, genre or popularity). No test player has fewer than 3
+# training games, so truly cold players are simulated with fold-in.
 
 # %%
 def user_tiers(users, enriched, train, assignments, config):
@@ -361,10 +377,14 @@ def user_tiers(users, enriched, train, assignments, config):
               .fillna(0, subset=['library_owned_games', 'library_played_games', 'train_owned_games',
                                  'train_played_games'])
               .fillna(False, subset=['in_evaluation']))
-    n, t = F.col('library_played_games'), F.col('train_played_games')
-    return (result.withColumn('user_tier', F.when(F.col('library_owned_games') == 0, 'no_games')
-                              .when(n == 0, 'unplayed_library').when(n < low, 'cold')
-                              .when(n < high, 'medium').otherwise('warm'))
+    tier = lambda prefix: (F.when(F.col(f'{prefix}_owned_games') == 0, 'no_games')
+                           .when(F.col(f'{prefix}_played_games') == 0, 'unplayed_library')
+                           .when(F.col(f'{prefix}_played_games') < low, 'cold')
+                           .when(F.col(f'{prefix}_played_games') < high, 'medium').otherwise('warm'))
+    t = F.col('train_played_games')
+    return (result.withColumn('train_user_tier', tier('train'))
+            .withColumn('library_user_tier', tier('library'))
+            .withColumn('has_personal_percentile', t >= config['min_user_played_games'])
             .withColumn('eval_group', F.when(~F.col('in_evaluation'), F.lit(None).cast('string'))
                         .when(t < first, f'{smallest}-{first - 1}').when(t < second, f'{first}-{second - 1}')
                         .otherwise(f'{second}+')))
@@ -372,7 +392,7 @@ def user_tiers(users, enriched, train, assignments, config):
 # %%
 if __name__ == "__main__":
     tiers = checkpoint(user_tiers(users, enriched, train, assignments, config), feature_dir, 'user_tiers')
-    tiers.groupBy('user_tier').count().orderBy('user_tier').show()
+    tiers.groupBy('train_user_tier').count().orderBy('train_user_tier').show()
     tiers.groupBy('eval_group').count().orderBy('eval_group').show()
 
 # %% [markdown]
@@ -384,6 +404,8 @@ if __name__ == "__main__":
 # - **all**: every hidden played game (will the player play it?);
 # - **recommendable**: hidden games we allow ourselves to recommend
 #   (`can_recommend`); its share is the ceiling for any model;
+# - **bundle**: hidden games with a known price (`can_bundle`), the only ones a
+#   budgeted bundle can contain;
 # - **strong**: weight at least `strong_target_min_weight` (will the player
 #   like it?).
 #
@@ -396,7 +418,7 @@ def heldout_targets(enriched, users, reviews, assignments, config):
     hidden = assignments.filter("split != 'train'").select('user_id', 'item_id', 'split')
     return (labels.join(hidden, ['user_id', 'item_id'])
             .select('user_id', 'item_id', 'split', 'playtime_min', 'review_recommend', 'label_source',
-                    'preference_label', 'preference_weight', 'can_recommend',
+                    'preference_label', 'preference_weight', 'can_recommend', 'can_bundle',
                     (F.col('preference_weight') >= config['strong_target_min_weight']).alias('strong_target'))
             .withColumn('data_scope', F.lit('evaluation_answer_key')))
 
@@ -416,7 +438,7 @@ if __name__ == "__main__":
 #
 # Evaluated models must read `features/train_visible_*`,
 # `features/preference_signals`, `features/user_genre_scores` and
-# `features/user_tiers` (train columns), never the `*_full` tables or
+# `features/user_tiers` (`train_*` columns and `eval_group`), never the `*_full` tables or
 # `features/heldout_targets`. A future demo must exclude **all** owned games;
 # evaluation excludes training-visible ownership.
 
@@ -471,9 +493,12 @@ if __name__ == "__main__":
     answer_sets = {}
     for r in targets.groupBy('split').agg(F.count('*').alias('all'),
                                           F.sum(F.col('can_recommend').cast('long')).alias('recommendable'),
+                                          F.sum(F.col('can_bundle').cast('long')).alias('bundle'),
                                           F.sum(F.col('strong_target').cast('long')).alias('strong')).collect():
-        answer_sets[r['split']] = {'all': r['all'], 'recommendable': r['recommendable'], 'strong': r['strong'],
-                                   'recommendable_share': round(r['recommendable'] / r['all'], 4)}
+        answer_sets[r['split']] = {'all': r['all'], 'recommendable': r['recommendable'], 'bundle': r['bundle'],
+                                   'strong': r['strong'], 'recommendable_share': round(r['recommendable'] / r['all'], 4),
+                                   'bundle_share': round(r['bundle'] / r['all'], 4)}
+    evaluated = tiers.filter('in_evaluation')
     report = {
         'run_id': run_id, 'step': STEP, 'mode': config['mode'],
         'games_step': {k: read_report(run_dir, '02_game_cleaning')['games'][k]
@@ -482,8 +507,11 @@ if __name__ == "__main__":
         'game_level_review_pairs': reviews.count(),
         'split_counts': counts_by(assignments, 'split'),
         'answer_sets': answer_sets,
-        'user_tiers': counts_by(tiers, 'user_tier'),
-        'eval_groups': counts_by(tiers.filter('in_evaluation'), 'eval_group'),
+        'train_user_tiers': counts_by(tiers, 'train_user_tier'),
+        'library_user_tiers': counts_by(tiers, 'library_user_tier'),
+        'eval_groups': counts_by(evaluated, 'eval_group'),
+        'evaluated_players_without_personal_percentile': evaluated.filter('not has_personal_percentile').count(),
+        'evaluated_players_whose_tiers_differ': evaluated.filter('train_user_tier != library_user_tier').count(),
         'label_counts': counts_by(preferences, 'preference_label'),
         'label_source_counts': counts_by(preferences, 'label_source'),
         'signal_availability': preferences.agg(
@@ -502,8 +530,9 @@ if __name__ == "__main__":
                         'Game roles come from store flags and name rules, not an authoritative list.'],
     }
     print('Report:', write_report(run_dir, STEP, report))
-    print(json.dumps({k: report[k] for k in ['split_counts', 'answer_sets', 'user_tiers', 'eval_groups',
-                                             'label_counts']}, indent=2))
+    print(json.dumps({k: report[k] for k in ['split_counts', 'answer_sets', 'train_user_tiers', 'eval_groups',
+                                             'evaluated_players_without_personal_percentile',
+                                             'evaluated_players_whose_tiers_differ', 'label_counts']}, indent=2))
 
 # %% [markdown]
 # ## 10. Inspect a small, anonymized preview and stop Spark

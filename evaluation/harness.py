@@ -5,8 +5,9 @@ A recommender hands over its top-K lists as a Spark frame with columns
 
 - checks the lists: ranks 1..K without gaps or repeats, only recommendable
   games, never a game the player owns in training;
-- scores them on three answer sets (all hidden games, recommendable hidden
-  games, strong hidden games), overall and per evaluation group (3-9, 10-19,
+- scores them on four answer sets (all hidden games, recommendable hidden
+  games, hidden games with a known price that a budgeted bundle could hold,
+  strong hidden games), overall and per evaluation group (3-9, 10-19,
   20+ training games): hit rate@K (equal to recall@K with one hidden game per
   player) and NDCG@K;
 - measures what is recommended: catalog coverage, share of little-known games
@@ -24,7 +25,7 @@ from pyspark.sql import Window, functions as F
 
 from cleaning.common import read_report
 
-ANSWER_SETS = ('all', 'recommendable', 'strong')
+ANSWER_SETS = ('all', 'recommendable', 'bundle', 'strong')
 
 
 def load_run(spark, run_dir):
@@ -134,7 +135,8 @@ def evaluate(recs, tables, popularity, split, ks, little_known_max_players, mode
     answers = (tables['targets'].filter(F.col('split') == split)
                .join(tables['tiers'].select('user_id', 'eval_group'), 'user_id', 'left')
                .join(recs.select('user_id', 'item_id', 'rank'), ['user_id', 'item_id'], 'left'))
-    answer_flags = {'all': F.lit(True), 'recommendable': F.col('can_recommend'), 'strong': F.col('strong_target')}
+    answer_flags = {'all': F.lit(True), 'recommendable': F.col('can_recommend'), 'bundle': F.col('can_bundle'),
+                    'strong': F.col('strong_target')}
     metrics = []
     for group_col in [F.lit('all players'), F.col('eval_group')]:
         grouped = answers.withColumn('_group', group_col)

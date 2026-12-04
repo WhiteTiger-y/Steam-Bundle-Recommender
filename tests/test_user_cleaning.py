@@ -19,14 +19,17 @@ def test_twin_apps_become_one_game_with_summed_minutes(spark):
        'high_playtime_flag boolean, recent_exceeds_lifetime boolean')
     catalog = spark.createDataFrame([('1', '1', True), ('2', '1', True), ('3', '3', True), ('4', '3', True),
                                      ('9', '9', False)], 'item_id string, game_group_id string, is_game boolean')
-    groups = spark.createDataFrame([('1', 'A', ['Action'], [], True, True), ('3', 'B', ['RPG'], [], True, False)],
+    groups = spark.createDataFrame([('1', 'A', ['Action'], [], True, True, True, None),
+                                    ('3', 'B', ['RPG'], [], True, False, False, '3')],
                                    'game_group_id string, name string, genres_clean array<string>, '
-                                   'tags array<string>, can_recommend boolean, metadata_available boolean')
+                                   'tags array<string>, can_recommend boolean, can_bundle boolean, '
+                                   'metadata_available boolean, co_owned_set_id string')
     rows = {r.item_id: r for r in users_step.game_interactions(interactions, catalog, groups).collect()}
     assert set(rows) == {'1', '3'}
     assert rows['1'].playtime_min == 150 and rows['1'].source_item_count == 2 and not rows['1'].playtime_partial
     assert rows['3'].playtime_min == 30 and rows['3'].playtime_partial and rows['3'].playtime_conflict
     assert rows['1'].genres == ['Action'] and rows['1'].play_status == 'played'
+    assert rows['1'].can_bundle and rows['3'].co_owned_set_id == '3'
 
 
 def test_reviews_of_twin_apps_resolve_together(spark):
@@ -61,8 +64,8 @@ def test_review_conflict_and_missing_year(spark):
 
 
 def test_split_determinism_and_minimum(spark, config):
-    interactions = spark.createDataFrame([('u', str(i), i) for i in range(7)]+[('sparse', '9', 4)],
-                                         'user_id string, item_id string, playtime_min long')
+    interactions = spark.createDataFrame([('u', str(i), i, None) for i in range(7)]+[('sparse', '9', 4, None)],
+                                         'user_id string, item_id string, playtime_min long, co_owned_set_id string')
     users = spark.createDataFrame([('u', False), ('sparse', False)], USERS)
     first = users_step.make_split(interactions, users, config)
     second = users_step.make_split(interactions.repartition(2), users, config)
@@ -72,6 +75,19 @@ def test_split_determinism_and_minimum(spark, config):
     assert values[('sparse', '9')] == 'train'
     assert sum(x == 'validation' for x in values.values()) == 1
     assert sum(x == 'test' for x in values.values()) == 1
+
+
+def test_games_handed_out_together_are_never_hidden(spark, config):
+    rows = [('u', str(i), 10 + i, None) for i in range(5)] + [('u', 'p1', 50, 'p'), ('u', 'p2', 60, 'p')]
+    rows += [('few', 'a', 10, None), ('few', 'b', 10, None), ('few', 'p1', 10, 'p'), ('few', 'p2', 10, 'p'),
+             ('few', 'c', 10, None)]
+    interactions = spark.createDataFrame(rows, 'user_id string, item_id string, playtime_min long, co_owned_set_id string')
+    users = spark.createDataFrame([('u', False), ('few', False)], USERS)
+    values = {(r.user_id, r.item_id): r.split for r in users_step.make_split(interactions, users, config).collect()}
+    assert values[('u', 'p1')] == 'train' and values[('u', 'p2')] == 'train'
+    assert sum(v != 'train' for (u, _), v in values.items() if u == 'u') == 2
+    # Only three games outside the package: too few to hide two.
+    assert all(v == 'train' for (u, _), v in values.items() if u == 'few')
 
 
 def test_percentile_ties_labels_and_weights(spark, config):
@@ -183,8 +199,9 @@ def test_genre_scores_split_units_and_separate_exposure_from_satisfaction(spark,
 
 def test_heldout_targets_cover_only_hidden_pairs(spark, config):
     cfg = {**config, 'min_user_played_games': 2, 'min_game_players': 2}
-    enriched = spark.createDataFrame([('u', '1', 30, True), ('u', '2', 5, False), ('u', '3', 300, True)],
-                                     'user_id string, item_id string, playtime_min long, can_recommend boolean')
+    enriched = spark.createDataFrame([('u', '1', 30, True, True), ('u', '2', 5, False, False), ('u', '3', 300, True, False)],
+                                     'user_id string, item_id string, playtime_min long, can_recommend boolean, '
+                                     'can_bundle boolean')
     users = spark.createDataFrame([('u', False)], USERS)
     reviews = spark.createDataFrame([('u', '1', True, False, True)], REVIEWS)
     assignments = spark.createDataFrame([('u', '1', 'validation'), ('u', '2', 'test'), ('u', '3', 'train')],
@@ -193,6 +210,7 @@ def test_heldout_targets_cover_only_hidden_pairs(spark, config):
     assert set(result) == {'1', '2'}
     assert result['1'].split == 'validation' and result['1'].strong_target and result['1'].preference_weight == 1.0
     assert result['2'].split == 'test' and not result['2'].strong_target and not result['2'].can_recommend
+    assert result['1'].can_bundle and not result['2'].can_bundle
 
 
 def test_user_tiers_and_evaluation_groups(spark, config):
@@ -206,7 +224,22 @@ def test_user_tiers_and_evaluation_groups(spark, config):
     assignments = spark.createDataFrame([(u, i, 'test' if i == '1' else 'validation') for u, i in hidden],
                                         'user_id string, item_id string, split string')
     rows = {r.user_id: r for r in users_step.user_tiers(users, enriched, train, assignments, cfg).collect()}
-    assert {u: r.user_tier for u, r in rows.items()} == {
+    assert {u: r.library_user_tier for u, r in rows.items()} == {
         'empty': 'no_games', 'idle': 'unplayed_library', 'cold': 'cold', 'mid': 'medium', 'warm': 'warm'}
     assert rows['mid'].train_played_games == 10 and rows['mid'].eval_group == '10-19'
     assert rows['warm'].eval_group == '20+' and rows['cold'].eval_group is None
+    # Far from the edges, both tiers agree; test_train_tier_ignores_hidden_games covers an edge.
+    assert rows['warm'].library_user_tier == 'warm' and rows['warm'].train_user_tier == 'warm'
+    assert rows['mid'].library_user_tier == 'medium' and rows['mid'].train_user_tier == 'medium'
+    assert rows['cold'].has_personal_percentile is False and rows['mid'].has_personal_percentile
+
+
+def test_train_tier_ignores_hidden_games(spark, config):
+    cfg = {**config, 'user_tier_edges': [5, 20], 'eval_group_edges': [10, 20], 'min_split_played_games': 5}
+    users = spark.createDataFrame([('edge',)], 'user_id string')
+    enriched = spark.createDataFrame([('edge', str(i), 10) for i in range(21)], 'user_id string, item_id string, playtime_min long')
+    train = enriched.filter(~enriched.item_id.isin('0', '1'))
+    assignments = spark.createDataFrame([('edge', '0', 'validation'), ('edge', '1', 'test')],
+                                        'user_id string, item_id string, split string')
+    row = users_step.user_tiers(users, enriched, train, assignments, cfg).first()
+    assert row.library_user_tier == 'warm' and row.train_user_tier == 'medium' and row.eval_group == '10-19'
