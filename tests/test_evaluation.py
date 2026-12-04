@@ -47,9 +47,9 @@ def test_genre_popularity_uses_main_genre_then_global(spark):
 
 def test_evaluate_hit_rate_ndcg_and_answer_sets(spark):
     targets = spark.createDataFrame([
-        ('u1', 'b', 'validation', True, True), ('u2', 'd', 'validation', True, False),
-        ('u3', 'q', 'validation', False, False), ('u4', 'a', 'validation', True, True),
-    ], 'user_id string, item_id string, split string, can_recommend boolean, strong_target boolean')
+        ('u1', 'b', 'validation', True, True, True), ('u2', 'd', 'validation', True, False, False),
+        ('u3', 'q', 'validation', False, False, False), ('u4', 'a', 'validation', True, True, True),
+    ], 'user_id string, item_id string, split string, can_recommend boolean, can_bundle boolean, strong_target boolean')
     tiers = spark.createDataFrame([('u1', '3-9'), ('u2', '3-9'), ('u3', '20+'), ('u4', '20+')],
                                   'user_id string, eval_group string')
     train = spark.createDataFrame([('u1', 'z', 5)], TRAIN)
@@ -63,6 +63,7 @@ def test_evaluate_hit_rate_ndcg_and_answer_sets(spark):
     assert everyone['answers'] == 4 and everyone['hit@1'] == 0 and everyone['hit@2'] == pytest.approx(0.25)
     assert everyone['ndcg@2'] == pytest.approx(harness.ndcg_single(2, 2) / 4)
     assert metric[('all players', 'recommendable')]['answers'] == 3
+    assert metric[('all players', 'bundle')]['answers'] == 2 and metric[('all players', 'bundle')]['hit@2'] == 0.5
     assert metric[('all players', 'strong')]['hit@2'] == pytest.approx(0.5)
     assert metric[('3-9', 'all')]['hit@2'] == pytest.approx(0.5)
     assert result['players_with_short_lists'] == 2   # u3 has one game, u4 none
@@ -71,8 +72,9 @@ def test_evaluate_hit_rate_ndcg_and_answer_sets(spark):
 
 
 def test_evaluate_rejects_owned_or_unrecommendable_games(spark):
-    targets = spark.createDataFrame([('u', 'b', 'validation', True, True)],
-                                    'user_id string, item_id string, split string, can_recommend boolean, strong_target boolean')
+    targets = spark.createDataFrame([('u', 'b', 'validation', True, True, True)],
+                                    'user_id string, item_id string, split string, can_recommend boolean, '
+                                    'can_bundle boolean, strong_target boolean')
     tables = {'targets': targets, 'tiers': spark.createDataFrame([('u', '3-9')], 'user_id string, eval_group string'),
               'train': spark.createDataFrame([('u', 'a', 5)], TRAIN), 'games_report': {'games': {}}}
     owned = spark.createDataFrame([('u', 'a', 1)], 'user_id string, item_id string, rank int')

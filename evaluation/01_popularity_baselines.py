@@ -10,9 +10,9 @@
 #   (largest training exposure), topped up with global popularity. Players
 #   without a genre profile get global popularity.
 #
-# Results are reported on three answer sets (all hidden games, recommendable
-# hidden games, strong hidden games), overall and by evaluation group, with
-# coverage, little-known share and novelty. **Tune on validation; the test split
+# Results are reported on four answer sets (all hidden games, recommendable
+# hidden games, hidden games with a known price, strong hidden games), overall
+# and by evaluation group, with coverage, little-known share and novelty. **Tune on validation; the test split
 # is used once, for the final table** (set `eval_split` in the config).
 
 # %%

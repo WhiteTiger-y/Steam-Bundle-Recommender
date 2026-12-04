@@ -16,6 +16,7 @@ PySpark. The repository has three parts:
 cleaning/
 ├── common.py                 shared config, Spark session, parsing, run folders
 ├── game_rules.py             the one rule for "is this item a game?"
+├── reference/                reviewed tables: same-game app IDs, role overrides by app ID
 ├── 01_load_sources.ipynb     raw files -> staging/, canonical/ (no cleaning decisions)
 ├── 02_game_cleaning.ipynb    canonical/ -> games/      what each item is; one row per game
 └── 03_user_cleaning.ipynb    canonical/ + games/ -> features/   split, preferences, genre taste, tiers
@@ -53,14 +54,14 @@ are generated from the `.py` files next to them with
 
 | Step | Main rules |
 |---|---|
-| Game cleaning | A role per item (game, test/beta, tool, software, DLC, media); app IDs with identical owners merged into one game; only games released before the August 2016 snapshot can be recommended; one `list_price` (0 for free games); genres fall back to tags |
-| User cleaning | Games only, one row per (player, game); one validation and one test game per player with 5+ played games; preference labels and 0-1 confidence weights from training data; genre exposure and satisfaction scores; `user_tier` and `eval_group`; an answer key with `can_recommend` and `strong_target` |
-| Evaluation | Hit rate and NDCG at 10/20/50 on all, recommendable and strong hidden games, by player group (3-9, 10-19, 20+ training games); coverage, little-known share, novelty |
+| Game cleaning | A role per item (game, test/beta, tool, software, DLC, media) with `role_confidence` and `needs_review`, corrected by app ID in `cleaning/reference/item_role_overrides.csv`; app IDs merged into one game only when listed in the reviewed `cleaning/reference/same_game_app_ids.csv`; different games always owned together share a `co_owned_set_id`; only games in the (estimated) August 2016 snapshot window can be recommended; `list_price` (0 for free games), `can_price` and `can_bundle`; genres fall back to tags |
+| User cleaning | Games only, one row per (player, game); one validation and one test game per player with 5+ played games (games in a co-owned set are never hidden); preference labels and 0-1 confidence weights from training data; genre exposure and satisfaction scores; `train_user_tier`, `library_user_tier`, `has_personal_percentile` and `eval_group`; an answer key with `can_recommend`, `can_bundle` and `strong_target` |
+| Evaluation | Hit rate and NDCG at 10/20/50 on all, recommendable, priced (bundle) and strong hidden games, by player group (3-9, 10-19, 20+ training games); coverage, little-known share, novelty |
 
 In `features/`, `item_id` is the game group ID: the canonical Steam app ID of
 a game, with its twins merged into it. Models must read only
 `features/train_visible_*`, `preference_signals`, `user_genre_scores` and the
-training columns of `user_tiers`.
+`train_*` columns of `user_tiers` (`library_user_tier` includes hidden games).
 
 ## Exploratory analysis
 
