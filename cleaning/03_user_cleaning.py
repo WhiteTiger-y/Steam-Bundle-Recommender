@@ -16,7 +16,9 @@
 #    unplayed never are. No field establishes game completion.
 # 4. Per player: exposure and satisfaction scores per genre, and a tier by how
 #    much history they have.
-# 5. An answer key for the hidden validation and test games.
+# 5. Per game: a popularity band (popular / mid / niche) from training players,
+#    and whether it can anchor a bundle.
+# 6. An answer key for the hidden validation and test games.
 #
 # In `features/`, `item_id` is the **game group ID** from step 2: the canonical
 # Steam app ID of the game, with its twins merged into it.
@@ -339,7 +341,59 @@ if __name__ == "__main__":
      .orderBy(F.desc('population_share')).show(30, truncate=False))
 
 # %% [markdown]
-# ## 7. Player tiers
+# ## 7. Game popularity bands
+#
+# One row per game group, counted from **training data only**, so every model
+# and the evaluation share one definition of "popular" and "little known":
+#
+# | Band | Training players (`popularity_band_edges`, default [100, 1000]) |
+# |---|---|
+# | `popular` | at least the second edge |
+# | `mid` | from the first edge up to the second |
+# | `niche` | fewer than the first edge, including nobody |
+#
+# A bundle of one or two well-known games plus a few lesser-known ones takes
+# its well-known games from `can_anchor` (popular, has a price, and **not free**:
+# a free game adds nothing to a bundle's value) and the rest from `mid` or
+# `niche` games with `can_bundle`. `train_likers` counts training players with
+# a `like` or `inferred_like` label: how much evidence a model has for a game.
+
+# %%
+POPULARITY_BANDS = ('popular', 'mid', 'niche')
+
+
+def band_column(players, edges):
+    """Popularity band of a training-player count."""
+    low, high = edges
+    return F.when(players >= high, 'popular').when(players >= low, 'mid').otherwise('niche')
+
+
+def game_popularity(preferences, groups, config):
+    counts = preferences.groupBy(F.col('item_id').alias('game_group_id')).agg(
+        F.count('*').alias('train_owners'),
+        F.sum(F.coalesce(F.col('playtime_min') > 0, F.lit(False)).cast('long')).alias('train_players'),
+        F.sum(F.col('preference_label').isin('like', 'inferred_like').cast('long')).alias('train_likers'))
+    return (groups.select('game_group_id', 'name', 'can_recommend', 'can_bundle', 'list_price', 'is_free')
+            .join(counts, 'game_group_id', 'left')
+            .fillna(0, subset=['train_owners', 'train_players', 'train_likers'])
+            .withColumn('popularity_band', band_column(F.col('train_players'), config['popularity_band_edges']))
+            .withColumn('can_anchor', (F.col('popularity_band') == 'popular') & F.col('can_bundle')
+                        & F.coalesce(F.col('list_price') > 0, F.lit(False)))
+            .withColumnRenamed('game_group_id', 'item_id')
+            .withColumn('data_scope', F.lit('train_only'))
+            .select('item_id', 'name', 'train_owners', 'train_players', 'train_likers', 'popularity_band',
+                    'can_recommend', 'can_bundle', 'list_price', 'is_free', 'can_anchor', 'data_scope'))
+
+# %%
+if __name__ == "__main__":
+    popularity = checkpoint(game_popularity(preferences, groups, config), feature_dir, 'game_popularity')
+    (popularity.filter('can_recommend').groupBy('popularity_band')
+     .agg(F.count('*').alias('recommendable'), F.sum(F.col('can_bundle').cast('long')).alias('bundle'),
+          F.sum(F.col('can_anchor').cast('long')).alias('anchors'), F.sum('train_players').alias('players'))
+     .orderBy('popularity_band').show())
+
+# %% [markdown]
+# ## 8. Player tiers
 #
 # The same tiers from two histories, plus an evaluation group:
 #
@@ -396,10 +450,11 @@ if __name__ == "__main__":
     tiers.groupBy('eval_group').count().orderBy('eval_group').show()
 
 # %% [markdown]
-# ## 8. Describe the hidden answers for evaluation
+# ## 9. Describe the hidden answers for evaluation
 #
 # Each hidden pair gets the label source and weight it would get with the full
-# library visible, so results can be reported on three answer sets:
+# library visible, and the popularity band of its game in training, so results
+# can be reported on five answer sets:
 #
 # - **all**: every hidden played game (will the player play it?);
 # - **recommendable**: hidden games we allow ourselves to recommend
@@ -407,12 +462,16 @@ if __name__ == "__main__":
 # - **bundle**: hidden games with a known price (`can_bundle`), the only ones a
 #   budgeted bundle can contain;
 # - **strong**: weight at least `strong_target_min_weight` (will the player
-#   like it?).
+#   like it?);
+# - **less_popular**: hidden games outside the `popular` band. About five in
+#   six hidden games are popular, so the other sets mostly measure popular
+#   picks; this set shows whether the lesser-known part of a bundle finds
+#   games players actually play.
 #
 # This table is an answer key, never a model input.
 
 # %%
-def heldout_targets(enriched, users, reviews, assignments, config):
+def heldout_targets(enriched, users, reviews, assignments, popularity, config):
     signals = engagement_signals(enriched, users, config)
     labels = preference_labels(enriched, signals, reviews, config)
     hidden = assignments.filter("split != 'train'").select('user_id', 'item_id', 'split')
@@ -420,31 +479,33 @@ def heldout_targets(enriched, users, reviews, assignments, config):
             .select('user_id', 'item_id', 'split', 'playtime_min', 'review_recommend', 'label_source',
                     'preference_label', 'preference_weight', 'can_recommend', 'can_bundle',
                     (F.col('preference_weight') >= config['strong_target_min_weight']).alias('strong_target'))
+            .join(popularity.select('item_id', 'popularity_band'), 'item_id', 'left')
             .withColumn('data_scope', F.lit('evaluation_answer_key')))
 
 # %%
 if __name__ == "__main__":
-    targets = checkpoint(heldout_targets(enriched, users, reviews, assignments, config), feature_dir, 'heldout_targets')
+    targets = checkpoint(heldout_targets(enriched, users, reviews, assignments, popularity, config), feature_dir, 'heldout_targets')
     targets.groupBy('split', 'can_recommend', 'strong_target').count().orderBy('split', 'can_recommend', 'strong_target').show()
 
 # %% [markdown]
-# ## 9. Check leakage and export an audit report
+# ## 10. Check leakage and export an audit report
 #
 # Every feature pair must be training-visible. Hidden pairs must be absent from
 # ownership features, percentiles, labels, genre scores and review summaries.
 # Review-free or zero-play records must never become explicit negatives or get a
 # positive weight. The answer key must contain exactly the hidden pairs, and
-# every hidden game must be a game group.
+# every hidden game must be a game group with a popularity band.
 #
 # Evaluated models must read `features/train_visible_*`,
 # `features/preference_signals`, `features/user_genre_scores` and
-# `features/user_tiers` (`train_*` columns and `eval_group`), never the `*_full` tables or
+# `features/game_popularity` and `features/user_tiers` (`train_*` columns and
+# `eval_group`), never the `*_full` tables or
 # `features/heldout_targets`. A future demo must exclude **all** owned games;
 # evaluation excludes training-visible ownership.
 
 # %%
 def validate_features(assignments, hidden, train, train_reviews, signals, preferences, genre_scores, targets,
-                      tiers, users, groups, config):
+                      tiers, users, groups, popularity, config):
     assert_unique(assignments, ['user_id', 'item_id'])
     assert_unique(preferences, ['user_id', 'item_id'])
     assert_unique(genre_scores, ['user_id', 'genre'])
@@ -480,6 +541,16 @@ def validate_features(assignments, hidden, train, train_reviews, signals, prefer
         raise AssertionError('Genre scores contain a user without training data')
     if targets.count() != hidden.count() or targets.join(hidden, ['user_id', 'item_id'], 'left_anti').limit(1).count():
         raise AssertionError('The answer key does not match the hidden pairs')
+    assert_unique(popularity, ['item_id'])
+    if popularity.count() != groups.count():
+        raise AssertionError('Every game group needs a popularity band')
+    if popularity.filter(F.col('popularity_band') != band_column(F.col('train_players'), config['popularity_band_edges'])
+                         ).limit(1).count():
+        raise AssertionError('A popularity band does not match its training players')
+    if popularity.filter(F.col('can_anchor') & (F.col('is_free') | ~F.col('can_bundle'))).limit(1).count():
+        raise AssertionError('A free or unpriced game is marked as a bundle anchor')
+    if targets.filter(F.col('popularity_band').isNull()).limit(1).count():
+        raise AssertionError('A hidden game has no popularity band')
     if tiers.count() != users.count():
         raise AssertionError('Every player needs a tier')
     test_users = assignments.filter("split = 'test'").select('user_id').distinct()
@@ -489,15 +560,25 @@ def validate_features(assignments, hidden, train, train_reviews, signals, prefer
 # %%
 if __name__ == "__main__":
     validate_features(assignments, hidden, train, train_reviews, signals, preferences, genre_scores, targets,
-                      tiers, users, groups, config)
+                      tiers, users, groups, popularity, config)
     answer_sets = {}
     for r in targets.groupBy('split').agg(F.count('*').alias('all'),
                                           F.sum(F.col('can_recommend').cast('long')).alias('recommendable'),
                                           F.sum(F.col('can_bundle').cast('long')).alias('bundle'),
-                                          F.sum(F.col('strong_target').cast('long')).alias('strong')).collect():
-        answer_sets[r['split']] = {'all': r['all'], 'recommendable': r['recommendable'], 'bundle': r['bundle'],
-                                   'strong': r['strong'], 'recommendable_share': round(r['recommendable'] / r['all'], 4),
-                                   'bundle_share': round(r['bundle'] / r['all'], 4)}
+                                          F.sum(F.col('strong_target').cast('long')).alias('strong'),
+                                          F.sum((F.col('popularity_band') != 'popular').cast('long')).alias('less_popular'),
+                                          F.sum(((F.col('popularity_band') != 'popular') & F.col('can_bundle')).cast('long'))
+                                          .alias('less_popular_bundle')).collect():
+        answer_sets[r['split']] = {**{k: r[k] for k in ['all', 'recommendable', 'bundle', 'strong', 'less_popular',
+                                                         'less_popular_bundle']},
+                                   **{f'{k}_share': round(r[k] / r['all'], 4)
+                                      for k in ['recommendable', 'bundle', 'less_popular']}}
+    bands = {}
+    for r in (popularity.filter('can_recommend').groupBy('popularity_band')
+              .agg(F.count('*').alias('recommendable'), F.sum(F.col('can_bundle').cast('long')).alias('bundle'),
+                   F.sum(F.col('can_anchor').cast('long')).alias('anchors'),
+                   F.sum('train_players').alias('training_plays')).collect()):
+        bands[r['popularity_band']] = {k: r[k] for k in ['recommendable', 'bundle', 'anchors', 'training_plays']}
     evaluated = tiers.filter('in_evaluation')
     report = {
         'run_id': run_id, 'step': STEP, 'mode': config['mode'],
@@ -507,6 +588,8 @@ if __name__ == "__main__":
         'game_level_review_pairs': reviews.count(),
         'split_counts': counts_by(assignments, 'split'),
         'answer_sets': answer_sets,
+        'popularity_bands': {'edges': config['popularity_band_edges'], 'counted_from': 'training players',
+                             'recommendable_games': bands},
         'train_user_tiers': counts_by(tiers, 'train_user_tier'),
         'library_user_tiers': counts_by(tiers, 'library_user_tier'),
         'eval_groups': counts_by(evaluated, 'eval_group'),
@@ -530,12 +613,13 @@ if __name__ == "__main__":
                         'Game roles come from store flags and name rules, not an authoritative list.'],
     }
     print('Report:', write_report(run_dir, STEP, report))
-    print(json.dumps({k: report[k] for k in ['split_counts', 'answer_sets', 'train_user_tiers', 'eval_groups',
+    print(json.dumps({k: report[k] for k in ['split_counts', 'answer_sets', 'popularity_bands', 'train_user_tiers',
+                                             'eval_groups',
                                              'evaluated_players_without_personal_percentile',
                                              'evaluated_players_whose_tiers_differ', 'label_counts']}, indent=2))
 
 # %% [markdown]
-# ## 10. Inspect a small, anonymized preview and stop Spark
+# ## 11. Inspect a small, anonymized preview and stop Spark
 #
 # Do not display raw usernames or review text in the demo. Keep notebook
 # outputs cleared before committing.

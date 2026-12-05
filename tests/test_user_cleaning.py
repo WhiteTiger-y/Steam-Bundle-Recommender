@@ -206,11 +206,37 @@ def test_heldout_targets_cover_only_hidden_pairs(spark, config):
     reviews = spark.createDataFrame([('u', '1', True, False, True)], REVIEWS)
     assignments = spark.createDataFrame([('u', '1', 'validation'), ('u', '2', 'test'), ('u', '3', 'train')],
                                         'user_id string, item_id string, split string')
-    result = {r.item_id: r for r in users_step.heldout_targets(enriched, users, reviews, assignments, cfg).collect()}
+    popularity = spark.createDataFrame([('1', 'popular'), ('2', 'niche'), ('3', 'mid')],
+                                       'item_id string, popularity_band string')
+    result = {r.item_id: r for r in users_step.heldout_targets(enriched, users, reviews, assignments, popularity,
+                                                                cfg).collect()}
     assert set(result) == {'1', '2'}
     assert result['1'].split == 'validation' and result['1'].strong_target and result['1'].preference_weight == 1.0
     assert result['2'].split == 'test' and not result['2'].strong_target and not result['2'].can_recommend
     assert result['1'].can_bundle and not result['2'].can_bundle
+    assert result['1'].popularity_band == 'popular' and result['2'].popularity_band == 'niche'
+
+
+def test_game_popularity_bands_and_anchors(spark, config):
+    cfg = {**config, 'popularity_band_edges': [2, 3]}
+    preferences = spark.createDataFrame(
+        [(u, 'big', 10, 'like') for u in 'abc'] + [(u, 'free', 10, 'unknown') for u in 'abc']
+        + [('a', 'mid', 10, 'inferred_like'), ('b', 'mid', 0, 'unknown'), ('c', 'mid', 5, 'unknown')]
+        + [('a', 'small', 10, 'unknown'), ('b', 'small', None, 'unknown')],
+        'user_id string, item_id string, playtime_min long, preference_label string')
+    groups = spark.createDataFrame([
+        ('big', 'Big', True, True, 9.99, False), ('free', 'Free', True, True, 0.0, True),
+        ('mid', 'Mid', True, True, 4.99, False), ('small', 'Small', True, False, None, None),
+        ('nobody', 'Nobody', True, True, 1.99, False),
+    ], 'game_group_id string, name string, can_recommend boolean, can_bundle boolean, list_price double, '
+       'is_free boolean')
+    rows = {r.item_id: r for r in users_step.game_popularity(preferences, groups, cfg).collect()}
+    assert {i: r.popularity_band for i, r in rows.items()} == {
+        'big': 'popular', 'free': 'popular', 'mid': 'mid', 'small': 'niche', 'nobody': 'niche'}
+    assert (rows['mid'].train_owners, rows['mid'].train_players, rows['mid'].train_likers) == (3, 2, 1)
+    assert rows['nobody'].train_players == 0 and rows['small'].train_players == 1
+    # Only a popular, priced, paid game can anchor a bundle.
+    assert rows['big'].can_anchor and not rows['free'].can_anchor and not rows['mid'].can_anchor
 
 
 def test_user_tiers_and_evaluation_groups(spark, config):

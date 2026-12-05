@@ -72,8 +72,7 @@ def load_config(root):
         raise ValueError('mode must be sample or full')
     for key in ['max_library_records', 'min_user_played_games', 'min_game_players',
                 'min_split_played_games', 'shuffle_partitions', 'max_line_bytes',
-                'max_ast_nodes', 'max_nesting_depth', 'long_playtime_threshold_minutes',
-                'little_known_max_players']:
+                'max_ast_nodes', 'max_nesting_depth', 'long_playtime_threshold_minutes']:
         _positive_int(config, key)
     _positive_int(config, 'twin_min_owners', 2)
     if config['min_split_played_games'] < 3:
@@ -97,6 +96,7 @@ def load_config(root):
         raise ValueError('snapshot_app_id_quantile must be in (0, 1]')
     _increasing_ints(config, 'user_tier_edges', 2)
     _increasing_ints(config, 'eval_group_edges', 2)
+    _increasing_ints(config, 'popularity_band_edges', 2)
     if config['eval_group_edges'][0] <= config['min_split_played_games'] - 2:
         raise ValueError('eval_group_edges must start above the smallest training history of a test player')
     if not config['eval_k'] or any(type(k) is not int or k < 1 for k in config['eval_k']):
