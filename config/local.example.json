@@ -37,7 +37,7 @@
   "eval_group_edges": [10, 20],
   "eval_split": "validation",
   "eval_k": [10, 20, 50],
-  "little_known_max_players": 100,
+  "popularity_band_edges": [100, 1000],
   "high_playtime_flag_minutes": 1000000,
   "hash_inputs": true,
   "java_home": null,

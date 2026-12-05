@@ -10,9 +10,10 @@
 #   (largest training exposure), topped up with global popularity. Players
 #   without a genre profile get global popularity.
 #
-# Results are reported on four answer sets (all hidden games, recommendable
-# hidden games, hidden games with a known price, strong hidden games), overall
-# and by evaluation group, with coverage, little-known share and novelty. **Tune on validation; the test split
+# Results are reported on five answer sets (all hidden games, recommendable
+# hidden games, hidden games with a known price, strong hidden games, hidden
+# games outside the popular band), overall and by evaluation group, with
+# coverage, the share of each popularity band and novelty. **Tune on validation; the test split
 # is used once, for the final table** (set `eval_split` in the config).
 
 # %%
@@ -57,7 +58,7 @@ if __name__ == "__main__":
     results = []
     for model, build in builders.items():
         recs = build().cache()
-        result = harness.evaluate(recs, tables, popularity, split, ks, config['little_known_max_players'], model)
+        result = harness.evaluate(recs, tables, popularity, split, ks, config['popularity_band_edges'], model)
         print(model, '->', harness.save_result(run_dir, result))
         results.append(result)
         recs.unpersist()

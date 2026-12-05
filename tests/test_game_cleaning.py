@@ -158,3 +158,20 @@ def test_game_groups_count_each_player_once_and_mark_bundle_games(spark):
     assert result['1'].owners == 2 and result['1'].players == 1 and result['1'].member_item_ids == ['1', '2']
     assert result['1'].can_recommend and result['1'].can_bundle and result['1'].list_price == 0.0
     assert result['4'].can_recommend and not result['4'].can_bundle and result['4'].co_owned_set_id == '4'
+
+
+def test_reviewed_ids_missing_from_a_sample_are_reported_not_fatal(spark, config):
+    catalog = spark.createDataFrame(
+        [('1', 'game', True, '1', True, 1, None, 10, 'h1')],
+        'item_id string, role string, is_game boolean, game_group_id string, is_group_canonical boolean, '
+        'group_size int, co_owned_set_id string, owners long, owner_set_hash string')
+    groups = spark.createDataFrame([('1', True, True, True, True, 9.99)],
+                                   'game_group_id string, can_recommend boolean, in_snapshot_window boolean, '
+                                   'can_bundle boolean, can_price boolean, list_price double')
+    interactions = spark.createDataFrame([('u', '1')], 'user_id string, item_id string')
+    same_game = spark.createDataFrame([], 'item_id string, same_game string')
+    overrides = spark.createDataFrame([('1', 'game'), ('362180', 'media')], OVERRIDES)   # 362180: only in libraries
+    absent = games.validate_games(catalog, groups, interactions, same_game, overrides, {**config, 'mode': 'sample'})
+    assert absent == {'item_role_overrides.csv': ['362180']}
+    with pytest.raises(AssertionError, match='not in the catalog'):
+        games.validate_games(catalog, groups, interactions, same_game, overrides, {**config, 'mode': 'full'})
