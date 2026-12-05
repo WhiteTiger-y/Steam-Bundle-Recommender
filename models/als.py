@@ -261,6 +261,32 @@ def gem_boost(popularity, strength, k=100):
 
 
 # ---------------------------------------------------------------------------
+# Blend: ALS for players with history, popularity for new players
+# ---------------------------------------------------------------------------
+
+def blend_lists(als_recs, pop_recs, history, k_weight, k, depth=200):
+    """Mix two ranked lists per player, trusting ALS more as the player's history grows.
+
+    als_recs, pop_recs: user_id, item_id, rank (Spark). history: user_id, n (played games
+    the model knows). Each list gives a rank score 1 (first) down to about 0 (rank `depth`),
+    0 when the game is not in that list. blended = w * ALS + (1 - w) * popularity with
+    w = n / (n + k_weight); k_weight 0 means pure ALS. Returns user_id, item_id, rank, score.
+    """
+    def scored(recs, name):
+        return (recs.filter(F.col('rank') <= depth)
+                .select('user_id', 'item_id', (1.0 - (F.col('rank') - 1) / float(depth)).alias(name)))
+    both = (scored(als_recs, 's_als').join(scored(pop_recs, 's_pop'), ['user_id', 'item_id'], 'full')
+            .fillna(0.0, subset=['s_als', 's_pop'])
+            .join(history.select('user_id', F.col('n').cast('double').alias('n')), 'user_id', 'left')
+            .fillna(0.0, subset=['n']))
+    weight = F.lit(1.0) if k_weight <= 0 else F.col('n') / (F.col('n') + F.lit(float(k_weight)))
+    order = Window.partitionBy('user_id').orderBy(F.desc('score'), 'item_id')
+    return (both.withColumn('score', weight * F.col('s_als') + (1 - weight) * F.col('s_pop'))
+            .withColumn('rank', F.row_number().over(order)).filter(F.col('rank') <= k)
+            .select('user_id', 'item_id', F.col('rank').cast('int').alias('rank'), 'score'))
+
+
+# ---------------------------------------------------------------------------
 # Simulated new players (cold-player test)
 # ---------------------------------------------------------------------------
 

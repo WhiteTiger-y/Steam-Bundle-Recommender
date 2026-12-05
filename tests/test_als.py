@@ -123,3 +123,18 @@ def test_demo_library_ratings_follow_the_cleaning_rules():
     assert rated.to_dict() == {'a': 0.7, 'b': 0.15, 'c': 0.15}      # unplayed d is left out
     logs = library_ratings(library, None, 'log_hours', config).set_index('item_id')['rating']
     assert round(logs['a'], 4) == round(np.log1p(50.0), 4)
+
+
+def test_blend_trusts_als_more_as_history_grows(spark):
+    als_recs = spark.createDataFrame([('new', 'niche', 1), ('new', 'hit', 2), ('old', 'niche', 1), ('old', 'hit', 2)],
+                                     'user_id string, item_id string, rank int')
+    pop_recs = spark.createDataFrame([('new', 'hit', 1), ('new', 'other', 2), ('old', 'hit', 1), ('old', 'other', 2)],
+                                     'user_id string, item_id string, rank int')
+    history = spark.createDataFrame([('new', 1), ('old', 1000)], 'user_id string, n long')
+    blended = als.blend_lists(als_recs, pop_recs, history, k_weight=10, k=2, depth=10)
+    first = {r.user_id: r.item_id for r in blended.filter('rank = 1').collect()}
+    assert first == {'new': 'hit', 'old': 'niche'}     # new player follows popularity, experienced one ALS
+    pure = als.blend_lists(als_recs, pop_recs, history, k_weight=0, k=2, depth=10)
+    assert {r.user_id: r.item_id for r in pure.filter('rank = 1').collect()} == {'new': 'niche', 'old': 'niche'}
+    ranks = sorted((r.user_id, r.rank) for r in blended.collect())
+    assert ranks == [('new', 1), ('new', 2), ('old', 1), ('old', 2)]
