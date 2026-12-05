@@ -13,6 +13,11 @@ Usage (from the repository root, with your own key in an environment variable):
     python extra_data/fetch_steam_libraries.py status     # progress so far
     python extra_data/fetch_steam_libraries.py build      # write raw/australian_users_items.json.gz
 
+Team collection (each person, own key, own computer, a different slice):
+
+    python extra_data/fetch_steam_libraries.py fetch --shard 2/3
+    python extra_data/fetch_steam_libraries.py merge teammate1.jsonl teammate3.jsonl   # then build
+
 Rules it follows:
 - One call per second by default and at most `--max-calls` per run (default 95,000),
   under the Steam Web API's 100,000 calls a day. Run `fetch` again the next day to continue.
@@ -67,6 +72,24 @@ def players_2016(raw_dir, config):
     return players
 
 
+def in_shard(steam_id, shard):
+    """shard = (i, n): player belongs to slice i of n (1-based), by Steam ID."""
+    if shard is None:
+        return True
+    i, n = shard
+    return int(steam_id) % n == i - 1
+
+
+def parse_shard(text):
+    try:
+        i, n = (int(x) for x in text.split('/'))
+    except ValueError:
+        raise argparse.ArgumentTypeError('use the form 1/3') from None
+    if not 1 <= i <= n:
+        raise argparse.ArgumentTypeError('the slice number must be between 1 and the number of slices')
+    return i, n
+
+
 def done_steam_ids(progress_path):
     if not progress_path.exists():
         return set()
@@ -119,15 +142,16 @@ def fetch_one(steam_id, key, opener=default_opener, sleep=time.sleep, max_retrie
 
 
 def fetch(out_dir, raw_dir, config, key, per_second=1.0, max_calls=95_000, limit=None,
-          opener=default_opener, sleep=time.sleep, clock=time.monotonic, log=print):
+          opener=default_opener, sleep=time.sleep, clock=time.monotonic, log=print, shard=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     progress = out_dir / 'libraries.jsonl'
-    players = players_2016(raw_dir, config)
+    players = [p for p in players_2016(raw_dir, config) if in_shard(p[1], shard)]
     done = done_steam_ids(progress)
     todo = [p for p in players if p[1] not in done]
     if limit is not None:
         todo = todo[:limit]
-    log(f'2016 players with a Steam ID: {len(players):,} | already fetched: {len(done):,} | this run: '
+    slice_note = f' in slice {shard[0]}/{shard[1]}' if shard else ''
+    log(f'2016 players with a Steam ID{slice_note}: {len(players):,} | already fetched: {len(done):,} | this run: '
         f'{min(len(todo), max_calls):,}')
     gap = 1.0 / per_second
     calls, counts, last = 0, {'ok': 0, 'private': 0, 'error': 0}, None
@@ -172,6 +196,30 @@ def latest_records(progress_path):
     return latest
 
 
+def merge(out_dir, files, log=print):
+    """Add teammates' libraries.jsonl files to this folder's file (newest record per player wins)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    progress = out_dir / 'libraries.jsonl'
+    combined = latest_records(progress) if progress.exists() else {}
+    before = len(combined)
+    for path in files:
+        added = 0
+        for steam_id, record in latest_records(Path(path)).items():
+            mine = combined.get(steam_id)
+            if mine is None or (record['status'] != 'error' and
+                                (mine['status'] == 'error' or record.get('fetched_at', '') > mine.get('fetched_at', ''))):
+                added += mine is None
+                combined[steam_id] = record
+        log(f'{path}: {added:,} new players')
+    tmp = progress.with_suffix('.jsonl.tmp')
+    with tmp.open('w', encoding='utf-8') as handle:
+        for record in combined.values():
+            handle.write(json.dumps(record) + '\n')
+    tmp.replace(progress)
+    log(f'Combined: {len(combined):,} players ({len(combined) - before:,} added) in {progress}')
+    return len(combined)
+
+
 def status(out_dir, log=print):
     progress = out_dir / 'libraries.jsonl'
     if not progress.exists():
@@ -202,23 +250,30 @@ def build(out_dir, log=print):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('command', choices=['fetch', 'status', 'build'])
+    parser.add_argument('command', choices=['fetch', 'status', 'build', 'merge'])
+    parser.add_argument('files', nargs='*', help='merge: teammates\' libraries.jsonl files')
     parser.add_argument('--out', default='data/steam_2026', help='output folder (default data/steam_2026)')
     parser.add_argument('--per-second', type=float, default=1.0, help='calls per second (default 1)')
     parser.add_argument('--max-calls', type=int, default=95_000, help='calls per run (default 95,000)')
     parser.add_argument('--limit', type=int, default=None, help='only the next N players (for a trial run)')
+    parser.add_argument('--shard', type=parse_shard, default=None,
+                        help='your slice when the team splits the work, e.g. 2/3 (each person a different number)')
     args = parser.parse_args(argv)
     out_dir = (ROOT / args.out).resolve()
     if args.command == 'status':
         status(out_dir)
     elif args.command == 'build':
         build(out_dir)
+    elif args.command == 'merge':
+        if not args.files:
+            sys.exit('Name the files to merge, e.g. merge libraries_alex.jsonl libraries_sam.jsonl')
+        merge(out_dir, args.files)
     else:
         key = os.environ.get('STEAM_API_KEY', '').strip()
         if not key:
             sys.exit('Set STEAM_API_KEY first (PowerShell: $env:STEAM_API_KEY = "<your key>").')
         config = load_config(ROOT)
-        fetch(out_dir, config['raw_dir'], config, key, args.per_second, args.max_calls, args.limit)
+        fetch(out_dir, config['raw_dir'], config, key, args.per_second, args.max_calls, args.limit, shard=args.shard)
 
 
 if __name__ == '__main__':

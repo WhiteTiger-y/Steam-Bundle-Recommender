@@ -31,6 +31,39 @@ pipeline, its split and its results are unchanged.
    ```
    This creates `data/steam_2026/raw/australian_users_items.json.gz`.
 
+## Collect as a team
+
+Each person uses **their own key on their own computer** and fetches a
+**different slice** of the players, so nobody fetches the same player twice.
+With 3 people the job takes about 8 hours instead of 24.
+
+1. Everyone: `git pull`, have the 2016 raw files and `config/local.json` set up.
+2. Person 1 runs `fetch --shard 1/3`, person 2 `fetch --shard 2/3`, person 3 `fetch --shard 3/3`.
+3. Each person renames their `data/steam_2026/libraries.jsonl` to `libraries_<name>.jsonl`
+   and puts it in the team's shared Drive folder (it holds Steam IDs and usernames:
+   keep it in the team folder, never in Git or anywhere public).
+4. One person downloads the files and combines them, then builds:
+   ```powershell
+   python extra_data/fetch_steam_libraries.py merge libraries_alex.jsonl libraries_sam.jsonl
+   python extra_data/fetch_steam_libraries.py build
+   ```
+   Merging is safe to repeat; the newest record per player wins.
+
+Never share or reuse someone else's key: one key per person.
+
+## Train ALS on the 2026 set (knows recent games)
+
+```powershell
+python extra_data/als_2026.py
+python models/recommend_steam_id.py <your steam id> --data-set 2026
+```
+
+`als_2026.py` tests ALS against popularity on the 2026 libraries (one hidden
+played game per player with 5+ played games), then retrains on everything and
+saves `data/steam_2026/models/als/` and `data/steam_2026/games.parquet`. Ratings
+are log(1 + hours): the 2026 set has no reviews. There are no prices for recent
+games yet, so bundle ideas from the 2026 model show names and popularity only.
+
 ## What to know
 
 - **Public profiles only.** Private and friends-only profiles return nothing and

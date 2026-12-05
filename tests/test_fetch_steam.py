@@ -91,3 +91,23 @@ def test_max_calls_and_rate_gap(tmp_path):
                                sleep=sleeps.append, clock=lambda: next(clock) * 0.0, log=lambda m: None)
     assert sum(counts.values()) == 2
     assert pytest.approx(2.0) in sleeps                         # 0.5 calls/s = 2 s between calls
+
+
+def test_shards_split_players_and_merge_combines_them(tmp_path):
+    raw = tmp_path / 'raw2016'
+    write_raw(raw)
+    outs = [tmp_path / f'person{i}' for i in (1, 2, 3)]
+    fetched = []
+    for i, out in enumerate(outs, start=1):
+        steam = FakeSteam()
+        steam.carol_429 = 0
+        fetch_steam.fetch(out, raw, CONFIG, KEY, opener=steam, sleep=lambda s: None, log=lambda m: None,
+                          shard=(i, 3))
+        fetched.append(set(steam.calls))
+    assert set().union(*fetched) == {'76561197970982479', '76561197970982480', '76561197970982481'}
+    assert sum(len(f) for f in fetched) == 3                          # nobody fetched twice
+    total = fetch_steam.merge(outs[0], [outs[1] / 'libraries.jsonl', outs[2] / 'libraries.jsonl'], log=lambda m: None)
+    assert total == 3
+    assert fetch_steam.merge(outs[0], [outs[1] / 'libraries.jsonl'], log=lambda m: None) == 3   # merging twice is safe
+    with pytest.raises(Exception):
+        fetch_steam.parse_shard('4/3')
