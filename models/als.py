@@ -235,6 +235,29 @@ def fold_in_players(fm, history):
 
 
 # ---------------------------------------------------------------------------
+# Simulated new players (cold-player test)
+# ---------------------------------------------------------------------------
+
+def sample_players(tiers, users, min_played, fraction, seed=7):
+    """Deterministic sample of `users` with at least `min_played` played training games."""
+    bucket = F.conv(F.substring(F.sha2(F.concat_ws('|', 'user_id', F.lit(str(seed))), 256), 1, 8), 16, 10).cast('long')
+    return (tiers.filter(F.col('train_played_games') >= min_played).select('user_id')
+            .join(users.select('user_id'), 'user_id').distinct()
+            .filter((bucket % 10000) < int(round(fraction * 10000))))
+
+
+def keep_known_games(history, n, seed=11):
+    """Keep `n` random positive-rated games per player (pandas user_id, item_id, rating).
+
+    Only the model's signal shrinks: candidate filtering still skips every game the
+    player owns, so results stay comparable with the full-history run.
+    """
+    positive = history[history['rating'] > 0].sort_values(['user_id', 'item_id'])
+    shuffled = positive.sample(frac=1.0, random_state=seed)
+    return shuffled.groupby('user_id', sort=False).head(n).sort_values(['user_id', 'item_id']).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
 # Saving for the blend, bundles and the app
 # ---------------------------------------------------------------------------
 

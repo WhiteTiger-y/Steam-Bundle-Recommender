@@ -71,3 +71,23 @@ def test_recommend_excludes_owned_and_non_candidates(spark):
     owned = spark.createDataFrame([('a', '1'), ('b', '9')], 'user_id string, item_id string')
     recs = {(r.user_id, r.rank): r.item_id for r in als.recommend(fm, users, candidates, owned, 2).collect()}
     assert recs == {('a', 1): '2', ('a', 2): '3', ('b', 1): '3', ('b', 2): '2'}
+
+
+def test_keep_known_games_keeps_n_positive_games_per_player():
+    import pandas as pd
+    history = pd.DataFrame({'user_id': ['a'] * 5 + ['b'] * 2,
+                            'item_id': ['1', '2', '3', '4', '5', '1', '2'],
+                            'rating': [1.0, 0.7, 0.15, 0.4, -0.5, 1.0, 0.7]})
+    kept = als.keep_known_games(history, 3)
+    assert kept.groupby('user_id').size().to_dict() == {'a': 3, 'b': 2}
+    assert (kept['rating'] > 0).all()
+    assert kept.equals(als.keep_known_games(history.sample(frac=1.0, random_state=3), 3))
+
+
+def test_sample_players_is_deterministic_and_respects_min_played(spark):
+    tiers = spark.createDataFrame([(f'p{i}', i % 20) for i in range(400)], 'user_id string, train_played_games long')
+    users = spark.createDataFrame([(f'p{i}',) for i in range(300)], 'user_id string')
+    first = {r.user_id for r in als.sample_players(tiers, users, 10, 0.5).collect()}
+    again = {r.user_id for r in als.sample_players(tiers, users, 10, 0.5).collect()}
+    assert first == again and 40 < len(first) < 110
+    assert all(int(u[1:]) < 300 and int(u[1:]) % 20 >= 10 for u in first)
