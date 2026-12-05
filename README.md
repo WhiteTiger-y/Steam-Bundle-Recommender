@@ -1,14 +1,20 @@
 # Steam Bundle Recommender
 
 A bundle recommender for Steam players, built on the UCSD Steam data with
-PySpark. The repository has three parts:
+PySpark. The pipeline runs top to bottom through these folders:
 
 1. **Cleaning pipeline** (`cleaning/`): three notebooks run in order. Game
    cleaning and user cleaning are separate steps.
 2. **Evaluation harness** (`evaluation/`): one way to score every recommender
    on the frozen split, with popularity baselines.
-3. **Exploratory analysis** (`notebooks/`): what is in each file and how the
+3. **Models** (`models/`): ALS, the content model and their blend.
+4. **Bundles** (`bundles/`): co-ownership rules and 3-5 game bundles.
+5. **Web app** (`app/`): the demo, reading exported tables.
+6. **Exploratory analysis** (`notebooks/`): what is in each file and how the
    files relate.
+
+`models/`, `bundles/` and `app/` hold a README with their planned files until
+the code lands.
 
 ## Contents
 
@@ -23,6 +29,9 @@ cleaning/
 evaluation/
 ├── harness.py                metrics, answer sets, popularity recommenders
 └── 01_popularity_baselines.ipynb
+models/                       ALS, content model, blend (Track B)
+bundles/                      co-ownership rules, bundle assembly
+app/                          web app and its data export (Track C)
 notebooks/
 ├── eda/                      one notebook per raw data file
 └── relations_of_data/        how the files relate (one row per game)
@@ -30,6 +39,21 @@ config/local.example.json     every setting; copy to config/local.json to overri
 tests/                        pytest, one file per step
 tools/                        build notebooks from their .py sources; execute them
 docs/                         design notes and plans (Word)
+└── presentation/             slides, report and their charts
+```
+
+Data stays out of Git, under `data/`:
+
+```
+data/
+├── raw/                      raw_dir: the original .json.gz files, never edited
+│   └── cleaned_data/<run>/   one folder per pipeline run (output_dir by default)
+│       ├── staging/ canonical/ games/ features/   cleaning outputs
+│       ├── evaluation/       harness results
+│       ├── models/           model factors and top-K lists
+│       └── bundles/          ranked bundles per player
+├── cache/                    EDA caches
+└── app/                      tables exported for the web app
 ```
 
 ## Running the pipeline
