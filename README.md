@@ -7,13 +7,11 @@ PySpark. The pipeline runs top to bottom through these folders:
    cleaning and user cleaning are separate steps.
 2. **Evaluation harness** (`evaluation/`): one way to score every recommender
    on the frozen split, with popularity baselines.
-3. **Models** (`models/`): ALS, the content model and their blend.
-4. **Bundles** (`bundles/`): co-ownership rules and 3-5 game bundles.
-5. **Exploratory analysis** (`notebooks/`): what is in each file and how the
+3. **Models** (`models/`): ALS (Track B).
+4. **Exploratory analysis** (`notebooks/`): what is in each file and how the
    files relate.
 
-`models/` and `bundles/` hold a README with their planned files until
-the code lands.
+`models/` holds a README with its planned files until the code lands.
 
 ## Contents
 
@@ -28,8 +26,7 @@ cleaning/
 evaluation/
 ├── harness.py                metrics, answer sets, popularity recommenders
 └── 01_popularity_baselines.ipynb
-models/                       ALS, content model, blend (Track B)
-bundles/                      co-ownership rules, bundle assembly
+models/                       ALS (Track B)
 notebooks/
 ├── eda/                      one notebook per raw data file
 └── relations_of_data/        how the files relate (one row per game)
@@ -48,8 +45,7 @@ data/
 │   └── cleaned_data/<run>/   one folder per pipeline run (output_dir by default)
 │       ├── staging/ canonical/ games/ features/   cleaning outputs
 │       ├── evaluation/       harness results
-│       ├── models/           model factors and top-K lists
-│       └── bundles/          ranked bundles per player
+│       └── models/           model factors and top-K lists
 └── cache/                    EDA caches
 ```
 
