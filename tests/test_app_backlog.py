@@ -1,0 +1,238 @@
+"""Backlog profile logic (app/backlog.py) on the mock data, and the Backlog page in Streamlit's AppTest."""
+import math
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from app import contract, settings
+from app.backlog import (LIBRARY_COLUMNS, backlog_summary, display_name, genre_scores, genre_scores_long,
+                         player_library, price_label, unplayed_table)
+from app.data import PLAYER_KEY
+from app.make_mock_data import write_mock_data
+
+HOME = str(settings.ROOT / 'app' / 'Home.py')
+BACKLOG_PAGE = 'pages/2_Backlog_profile.py'  # relative to Home.py
+
+
+@pytest.fixture(scope='module')
+def tables():
+    return {name: contract.read_table(settings.MOCK_DATA_DIR, name) for name in contract.TABLES}
+
+
+def player_of_tier(tables, tier):
+    profile = tables['player_profile']
+    return profile.loc[profile['user_tier'] == tier, 'user_id'].iloc[0]
+
+
+def library_of(tables, user_id):
+    return player_library(tables['player_library'], tables['games'], user_id)
+
+
+# --- small helpers ---------------------------------------------------------------
+
+def test_display_name_and_price_label():
+    assert display_name('Shadow Tide', '900000') == 'Shadow Tide'
+    assert display_name(None, '900040') == 'Unknown game (900040)'
+    assert price_label(0.0) == 'Free'
+    assert price_label(9.99) == '$9.99'
+    assert price_label(1234.5) == '$1,234.50'
+    assert price_label(float('nan')) == price_label(None) == '–'
+
+
+# --- library join ----------------------------------------------------------------
+
+def test_library_matches_the_profile(tables):
+    user_id = player_of_tier(tables, 'warm')
+    games = library_of(tables, user_id)
+    row = tables['player_profile'].set_index('user_id').loc[user_id]
+    assert list(games.columns) == LIBRARY_COLUMNS
+    s = backlog_summary(games)
+    assert (s['owned_games'], s['played_games'], s['unplayed_games']) == (
+        row['library_owned_games'], row['library_played_games'], row['library_unplayed_games'])
+    assert s['backlog_share'] == pytest.approx(row['backlog_share'])
+
+
+def test_library_join_brings_names_genres_and_known_prices(tables):
+    user_id = player_of_tier(tables, 'medium')
+    games = library_of(tables, user_id)
+    info = tables['games'].set_index('item_id')
+    assert games['name'].notna().all()
+    assert games['name'].str.lower().is_monotonic_increasing
+    for _, g in games.iterrows():
+        assert g['genres'] == list(info.loc[g['item_id'], 'genres_clean'])
+        if info.loc[g['item_id'], 'can_price']:
+            assert g['list_price'] == info.loc[g['item_id'], 'list_price']
+        else:
+            assert pd.isna(g['list_price'])
+
+
+def test_library_of_a_player_without_one_is_empty(tables):
+    games = library_of(tables, player_of_tier(tables, 'no_games'))
+    assert games.empty and list(games.columns) == LIBRARY_COLUMNS
+    s = backlog_summary(games)
+    assert s['owned_games'] == 0 and s['backlog_share'] is None and s['backlog_value'] == 0
+    assert unplayed_table(games).empty
+
+
+def test_game_missing_from_games_gets_a_placeholder():
+    library = pd.DataFrame({'user_id': ['u1', 'u1'], 'item_id': ['1', '2'], 'play_status': ['unplayed', 'played'],
+                            'playtime_min': [0.0, 10.0], 'preference_label': ['unknown', 'like']})
+    games = pd.DataFrame({'item_id': ['1'], 'name': ['Known'], 'genres_clean': [['RPG']],
+                          'list_price': [5.0], 'can_price': [True]})
+    joined = player_library(library, games, 'u1')
+    assert joined['name'].tolist() == ['Known', 'Unknown game (2)']
+    assert joined['genres'].tolist() == [['RPG'], []]
+    assert pd.isna(joined.loc[1, 'list_price'])
+
+
+# --- backlog summary and table ---------------------------------------------------
+
+def make_games(rows):
+    return pd.DataFrame(rows, columns=['item_id', 'name', 'genres', 'list_price', 'play_status'])
+
+
+def test_backlog_summary_counts_and_value():
+    games = make_games([
+        ('1', 'A', ['RPG'], 10.0, 'unplayed'),
+        ('2', 'B', [], None, 'unplayed'),
+        ('3', 'C', ['Indie'], 0.0, 'unplayed'),
+        ('4', 'D', ['Action'], 20.0, 'played'),
+        ('5', 'E', [], 5.0, 'unknown'),
+    ])
+    s = backlog_summary(games)
+    assert (s['owned_games'], s['played_games'], s['unplayed_games'], s['unknown_games']) == (5, 1, 3, 1)
+    assert s['backlog_share'] == pytest.approx(3 / 5)
+    assert s['backlog_value'] == pytest.approx(10.0)
+    assert s['unpriced_unplayed'] == 1
+
+
+def test_unplayed_table_formats_rows():
+    games = make_games([
+        ('1', 'A', ['RPG', 'Indie'], 10.0, 'unplayed'),
+        ('2', 'B', [], None, 'unplayed'),
+        ('3', 'C', ['Indie'], 0.0, 'unplayed'),
+        ('4', 'D', ['Action'], 20.0, 'played'),
+    ])
+    table = unplayed_table(games)
+    assert table.to_dict('list') == {'Game': ['A', 'B', 'C'], 'Genres': ['RPG, Indie', '–', 'Indie'],
+                                     'Price': ['$10.00', '–', 'Free']}
+
+
+def test_unplayed_table_of_the_mock_unplayed_library(tables):
+    user_id = player_of_tier(tables, 'unplayed_library')
+    games = library_of(tables, user_id)
+    owned = tables['player_profile'].set_index('user_id').loc[user_id, 'library_unplayed_games']
+    assert len(unplayed_table(games)) == owned
+
+
+# --- genre scores ----------------------------------------------------------------
+
+def test_genre_scores_are_sorted_most_played_first(tables):
+    user_id = player_of_tier(tables, 'warm')
+    scores = genre_scores(tables['player_genres'], user_id)
+    assert len(scores) == (tables['player_genres']['user_id'] == user_id).sum()
+    assert scores['played_games'].is_monotonic_decreasing
+    low, high = contract.GENRE_SCORE_RANGE
+    assert scores['exposure_score'].between(low, high).all()
+
+
+def test_genre_scores_clip_and_keep_null_satisfaction():
+    rows = pd.DataFrame({'user_id': ['u1'] * 3, 'genre': ['A', 'B', 'C'], 'played_games': [1, 3, 3],
+                         'exposure_score': [2.0, -3.0, 0.5], 'satisfaction_score': [None, 0.2, 9.0]})
+    scores = genre_scores(rows, 'u1')
+    assert scores['genre'].tolist() == ['C', 'B', 'A']  # played 3, 3, 1; ties by exposure
+    assert scores['exposure_score'].tolist() == [0.5, -1.0, 1.5]
+    assert math.isnan(scores.loc[2, 'satisfaction_score']) and scores.loc[0, 'satisfaction_score'] == 1.5
+    long = genre_scores_long(scores)
+    assert len(long) == 6 and set(long['score_type']) == {'Exposure', 'Satisfaction'}
+    sat = long[long['score_type'] == 'Satisfaction']
+    assert sat['genre'].tolist() == ['C', 'B', 'A'] and sat['score'].isna().sum() == 1
+
+
+def test_genre_scores_of_a_player_without_rows_are_empty(tables):
+    assert genre_scores(tables['player_genres'], player_of_tier(tables, 'unplayed_library')).empty
+
+
+# --- the page --------------------------------------------------------------------
+
+def run_page(player=None):
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(HOME, default_timeout=30)
+    if player is not None:
+        at.session_state[PLAYER_KEY] = player
+    return at.switch_page(BACKLOG_PAGE).run()
+
+
+def texts(elements):
+    return ' '.join(e.value for e in elements)
+
+
+def test_page_without_a_player_asks_for_one():
+    at = run_page()
+    assert not at.exception
+    assert 'No player chosen' in texts(at.info)
+
+
+def test_page_for_a_warm_player(tables):
+    user_id = player_of_tier(tables, 'warm')
+    at = run_page(user_id)
+    assert not at.exception
+    assert [m.label for m in at.metric] == ['Owned games', 'Played', 'Unplayed', 'Backlog share', 'Backlog value']
+    unplayed = tables['player_profile'].set_index('user_id').loc[user_id, 'library_unplayed_games']
+    assert len(at.dataframe[0].value) == unplayed
+    assert len(at.get('vega_lite_chart')) == 2
+
+
+def test_page_for_no_games(tables):
+    at = run_page(player_of_tier(tables, 'no_games'))
+    assert not at.exception
+    assert 'owns no games' in texts(at.info)
+    assert not at.metric
+
+
+def test_page_for_an_unplayed_library(tables):
+    at = run_page(player_of_tier(tables, 'unplayed_library'))
+    assert not at.exception
+    assert at.metric[1].value == '0'
+    assert 'not played any games' in texts(at.info)
+    assert not at.get('vega_lite_chart')
+
+
+def test_page_for_an_unknown_player():
+    at = run_page('u000000000000')
+    assert not at.exception
+    assert 'not in the data' in texts(at.warning)
+
+
+@pytest.fixture
+def edited_data(tmp_path, monkeypatch, tables):
+    """Mock data with one warm player's library dropped and one medium player's satisfaction nulled."""
+    write_mock_data(tmp_path)
+    no_library = player_of_tier(tables, 'warm')
+    null_sat = player_of_tier(tables, 'medium')
+    library = tables['player_library']
+    pq.write_table(pa.Table.from_pandas(library[library['user_id'] != no_library],
+                                        schema=contract.arrow_schema('player_library'), preserve_index=False),
+                   tmp_path / 'player_library.parquet')
+    genres = tables['player_genres'].copy()
+    genres['satisfaction_score'] = genres['satisfaction_score'].astype(object)
+    genres.loc[genres['user_id'] == null_sat, 'satisfaction_score'] = None
+    pq.write_table(pa.Table.from_pandas(genres, schema=contract.arrow_schema('player_genres'), preserve_index=False),
+                   tmp_path / 'player_genres.parquet')
+    monkeypatch.setenv(settings.DATA_DIR_ENV, str(tmp_path))
+    return {'no_library': no_library, 'null_sat': null_sat}
+
+
+def test_page_when_the_library_is_not_exported(edited_data):
+    at = run_page(edited_data['no_library'])
+    assert not at.exception
+    assert 'not in the exported data' in texts(at.warning)
+    assert len(at.get('vega_lite_chart')) == 2  # genre taste still shows
+
+
+def test_page_with_unknown_satisfaction(edited_data):
+    at = run_page(edited_data['null_sat'])
+    assert not at.exception
+    assert 'Satisfaction is unknown for 9 genres' in texts(at.caption)
