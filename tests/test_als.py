@@ -107,3 +107,19 @@ def test_item_multiplier_lifts_lesser_known_games_into_the_list():
     assert plain[0].tolist() == [0]
     assert boosted[0].tolist() == [1, 0, 2]          # 0.8 x 1.5 = 1.2 beats 1.0
     assert scores[0, 2] == np.float32(-0.5)          # negative scores are not multiplied
+
+
+def test_demo_library_ratings_follow_the_cleaning_rules():
+    import pandas as pd
+    from models.recommend_steam_id import library_ratings
+    config = {'preference_weights': {'both_playtime_signals': 0.7, 'long_playtime_relative_engagement': 0.4,
+                                     'played_low_evidence': 0.15},
+              'engagement_percentile_cutoff': 0.6, 'long_playtime_threshold_minutes': 120}
+    library = pd.DataFrame({'item_id': ['a', 'b', 'c', 'd'], 'playtime_min': [3000, 200, 10, 0]})
+    signals = pd.DataFrame({'item_id': ['a', 'b', 'c'],
+                            'game_minutes': [np.array([10, 50, 100]), np.array([100, 500, 900]), np.array([5, 20])],
+                            'typical_log': [np.log1p(50), np.log1p(500), np.log1p(10)]})
+    rated = library_ratings(library, signals, 'preference_weight', config).set_index('item_id')['rating']
+    assert rated.to_dict() == {'a': 0.7, 'b': 0.15, 'c': 0.15}      # unplayed d is left out
+    logs = library_ratings(library, None, 'log_hours', config).set_index('item_id')['rating']
+    assert round(logs['a'], 4) == round(np.log1p(50.0), 4)

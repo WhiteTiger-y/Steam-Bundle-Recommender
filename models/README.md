@@ -10,6 +10,7 @@ lists to `evaluation/harness.py`, the same way the popularity baselines do.
 | `als.py` | shared code: ratings, Spark ALS training, numpy scoring that skips owned games, fold-in for new players, saving |
 | `01_als.py` / `.ipynb` | train ALS, score it with the harness next to the baselines, save the best run |
 | `02_als_cold_start.py` / `.ipynb` | cold-player test: stand-in players left out of training, folded in with 1, 3, 5, 10 or all known games, scored next to popularity |
+| `recommend_steam_id.py` | live demo: fetch one public Steam library, fold it into the saved ALS, print top picks and a 1 popular + 2 lesser-known bundle idea (`python models/recommend_steam_id.py <steam id or profile name>`, needs `STEAM_API_KEY`) |
 | `03_gem_boost.py` / `.ipynb` | gem boost: ALS scores x `1 + strength x k / (players + k)`, a lift that fades as a game gets players; strengths scored by the harness, trade-off chart, optional boosted bundle candidates |
 
 Run `01_als` after `evaluation/01_popularity_baselines` (it reads the baselines'
