@@ -48,6 +48,32 @@ API_URL = 'https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/'
 USERS_FILE = 'australian_users_items.json'
 
 
+class ProgressBar:
+    """One line that redraws in place: bar, count, percent, ok/private/error, speed, time left."""
+
+    def __init__(self, total, stream=sys.stdout, width=30, clock=time.monotonic):
+        self.total, self.stream, self.width, self.clock = max(total, 1), stream, width, clock
+        self.started = clock()
+
+    def update(self, done, counts):
+        frac = min(done / self.total, 1.0)
+        filled = int(frac * self.width)
+        elapsed = max(self.clock() - self.started, 1e-9)
+        rate = done / elapsed
+        left = (self.total - done) / rate if rate > 0 else 0
+        hours, rest = divmod(int(left), 3600)
+        eta = f'{hours}h {rest // 60:02d}m' if hours else f'{rest // 60}m {rest % 60:02d}s'
+        line = (f'\r[{"#" * filled}{"." * (self.width - filled)}] {done:,}/{self.total:,} {frac:6.1%} | '
+                f'ok {counts["ok"]:,} | private {counts["private"]:,} | error {counts["error"]:,} | '
+                f'{rate:.1f}/s | left {eta}   ')
+        self.stream.write(line)
+        self.stream.flush()
+
+    def close(self):
+        self.stream.write('\n')
+        self.stream.flush()
+
+
 class StopRun(Exception):
     """The run must stop (bad key, too many requests); progress so far is kept."""
 
@@ -142,7 +168,7 @@ def fetch_one(steam_id, key, opener=default_opener, sleep=time.sleep, max_retrie
 
 
 def fetch(out_dir, raw_dir, config, key, per_second=1.0, max_calls=95_000, limit=None,
-          opener=default_opener, sleep=time.sleep, clock=time.monotonic, log=print, shard=None):
+          opener=default_opener, sleep=time.sleep, clock=time.monotonic, log=print, shard=None, bar=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     progress = out_dir / 'libraries.jsonl'
     players = [p for p in players_2016(raw_dir, config) if in_shard(p[1], shard)]
@@ -155,9 +181,12 @@ def fetch(out_dir, raw_dir, config, key, per_second=1.0, max_calls=95_000, limit
         f'{min(len(todo), max_calls):,}')
     gap = 1.0 / per_second
     calls, counts, last = 0, {'ok': 0, 'private': 0, 'error': 0}, None
+    progress_bar = ProgressBar(min(len(todo), max_calls)) if bar else None
     with progress.open('a', encoding='utf-8') as handle:
         for user_id, steam_id in todo:
             if calls >= max_calls:
+                if progress_bar:
+                    progress_bar.close()
                 log(f'Reached {max_calls:,} calls for this run; run fetch again tomorrow to continue.')
                 break
             if last is not None:
@@ -168,6 +197,8 @@ def fetch(out_dir, raw_dir, config, key, per_second=1.0, max_calls=95_000, limit
             try:
                 status, games = fetch_one(steam_id, key, opener, sleep)
             except StopRun as stop:
+                if progress_bar:
+                    progress_bar.close()
                 log(str(stop))
                 break
             calls += 1
@@ -176,8 +207,12 @@ def fetch(out_dir, raw_dir, config, key, per_second=1.0, max_calls=95_000, limit
                                      'fetched_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
                                      'game_count': len(games), 'games': games}) + '\n')
             handle.flush()
-            if calls % 1000 == 0:
+            if progress_bar:
+                progress_bar.update(calls, counts)
+            elif calls % 1000 == 0:
                 log(f'{calls:,} calls | ok {counts["ok"]:,} | private {counts["private"]:,} | error {counts["error"]:,}')
+    if progress_bar and calls and calls < max_calls and calls == len(todo):
+        progress_bar.close()
     log(f'Run finished: {calls:,} calls | ok {counts["ok"]:,} | private {counts["private"]:,} | '
         f'error {counts["error"]:,}')
     return counts
@@ -273,7 +308,11 @@ def main(argv=None):
         if not key:
             sys.exit('Set STEAM_API_KEY first (PowerShell: $env:STEAM_API_KEY = "<your key>").')
         config = load_config(ROOT)
-        fetch(out_dir, config['raw_dir'], config, key, args.per_second, args.max_calls, args.limit, shard=args.shard)
+        try:
+            fetch(out_dir, config['raw_dir'], config, key, args.per_second, args.max_calls, args.limit,
+                  shard=args.shard, bar=sys.stdout.isatty())
+        except KeyboardInterrupt:
+            print('\nStopped. Everything fetched so far is saved; run the same command to continue.')
 
 
 if __name__ == '__main__':

@@ -111,3 +111,21 @@ def test_shards_split_players_and_merge_combines_them(tmp_path):
     assert fetch_steam.merge(outs[0], [outs[1] / 'libraries.jsonl'], log=lambda m: None) == 3   # merging twice is safe
     with pytest.raises(Exception):
         fetch_steam.parse_shard('4/3')
+
+
+def test_progress_bar_draws_one_line(tmp_path):
+    import io
+    raw, out = tmp_path / 'raw2016', tmp_path / 'steam_2026'
+    write_raw(raw)
+    stream = io.StringIO()
+    bar = fetch_steam.ProgressBar(3, stream=stream, width=10)
+    bar.update(1, {'ok': 1, 'private': 0, 'error': 0})
+    bar.update(3, {'ok': 2, 'private': 1, 'error': 0})
+    bar.close()
+    text = stream.getvalue()
+    assert text.count('\r') == 2 and text.endswith('\n')
+    assert '[##########] 3/3' in text and 'private 1' in text
+    steam = FakeSteam()
+    steam.carol_429 = 0
+    counts = fetch_steam.fetch(out, raw, CONFIG, KEY, opener=steam, sleep=lambda s: None, log=lambda m: None, bar=True)
+    assert sum(counts.values()) == 3
