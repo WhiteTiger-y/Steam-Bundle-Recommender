@@ -72,13 +72,13 @@ are generated from the `.py` files next to them with
 | Step | Main rules |
 |---|---|
 | Game cleaning | A role per item (game, test/beta, tool, software, DLC, media) with `role_confidence` and `needs_review`, corrected by app ID in `cleaning/reference/item_role_overrides.csv`; app IDs merged into one game only when listed in the reviewed `cleaning/reference/same_game_app_ids.csv`; different games always owned together share a `co_owned_set_id`; only games in the (estimated) August 2016 snapshot window can be recommended; `list_price` (0 for free games), `can_price` and `can_bundle`; genres fall back to tags |
-| User cleaning | Games only, one row per (player, game); one validation and one test game per player with 5+ played games (games in a co-owned set are never hidden); preference labels and 0-1 confidence weights from training data; genre exposure and satisfaction scores; `train_user_tier`, `library_user_tier`, `has_personal_percentile` and `eval_group`; an answer key with `can_recommend`, `can_bundle` and `strong_target` |
-| Evaluation | Hit rate and NDCG at 10/20/50 on all, recommendable, priced (bundle) and strong hidden games, by player group (3-9, 10-19, 20+ training games); coverage, little-known share, novelty |
+| User cleaning | Games only, one row per (player, game); one validation and one test game per player with 5+ played games (games in a co-owned set are never hidden); preference labels and 0-1 confidence weights from training data; genre exposure and satisfaction scores; a popularity band per game from training players (`popular` / `mid` / `niche`, `popularity_band_edges`) and `can_anchor` (popular, priced, not free); `train_user_tier`, `library_user_tier`, `has_personal_percentile` and `eval_group`; an answer key with `can_recommend`, `can_bundle`, `strong_target` and `popularity_band` |
+| Evaluation | Hit rate and NDCG at 10/20/50 on all, recommendable, priced (bundle), strong and less popular (outside the `popular` band) hidden games, by player group (3-9, 10-19, 20+ training games); coverage, share of each popularity band, novelty |
 
 In `features/`, `item_id` is the game group ID: the canonical Steam app ID of
 a game, with its twins merged into it. Models must read only
-`features/train_visible_*`, `preference_signals`, `user_genre_scores` and the
-`train_*` columns of `user_tiers` (`library_user_tier` includes hidden games).
+`features/train_visible_*`, `preference_signals`, `user_genre_scores`,
+`game_popularity` and the `train_*` columns of `user_tiers` (`library_user_tier` includes hidden games).
 
 ## Exploratory analysis
 

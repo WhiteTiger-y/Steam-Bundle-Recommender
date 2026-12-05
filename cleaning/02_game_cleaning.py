@@ -323,19 +323,28 @@ if __name__ == "__main__":
 # a reviewed app ID is unknown or not a game, a game has no group, a group lacks
 # exactly one canonical member, two game groups with identical owners are not in
 # one co-owned set, or a recommendable game is not a game in the window.
+#
+# A reviewed app ID missing from the catalog is a typo or a stale row in
+# `full` mode. In `sample` mode it is expected (some reviewed apps appear only
+# in libraries the sample did not read), so the IDs are listed in the report
+# instead.
 
 # %%
 def validate_games(catalog, groups, interactions, same_game, role_overrides, config):
+    """Raise on a broken catalog; return the reviewed app IDs absent from a sample run's catalog."""
     assert_unique(catalog, ['item_id'])
     assert_unique(groups, ['game_group_id'])
     if catalog.filter(~F.col('role').isin(*ROLES)).limit(1).count():
         raise AssertionError('Unknown role')
     if interactions.select('item_id').distinct().join(catalog, 'item_id', 'left_anti').limit(1).count():
         raise AssertionError('An owned app ID is missing from the catalog')
+    absent = {}
     for name, table in [('item_role_overrides.csv', role_overrides), ('same_game_app_ids.csv', same_game)]:
-        missing = [r['item_id'] for r in table.join(catalog, 'item_id', 'left_anti').collect()]
-        if missing:
+        missing = sorted(r['item_id'] for r in table.join(catalog, 'item_id', 'left_anti').collect())
+        if missing and config['mode'] == 'full':
             raise AssertionError(f'{name} lists app IDs that are not in the catalog: {missing}')
+        if missing:
+            absent[name] = missing
     not_games = [r['item_id'] for r in same_game.join(catalog.filter('not is_game'), 'item_id').collect()]
     if not_games:
         raise AssertionError(f'same_game_app_ids.csv lists app IDs that are not games: {not_games}')
@@ -359,6 +368,7 @@ def validate_games(catalog, groups, interactions, same_game, role_overrides, con
         raise AssertionError('A bundle game must be recommendable and priced')
     if groups.filter(F.col('list_price') < 0).limit(1).count():
         raise AssertionError('Negative price')
+    return absent
 
 
 def game_report(catalog, groups, interactions, app_id_cutoff):
@@ -401,10 +411,13 @@ def game_report(catalog, groups, interactions, app_id_cutoff):
 
 # %%
 if __name__ == "__main__":
-    validate_games(catalog, groups, interactions, same_game, role_overrides, config)
-    report = {'run_id': run_id, 'step': STEP, 'parameters': {k: config[k] for k in
+    absent = validate_games(catalog, groups, interactions, same_game, role_overrides, config)
+    for name, ids in absent.items():
+        print(f'Sample mode: {len(ids)} app IDs in {name} are not in this sample and were skipped')
+    report = {'run_id': run_id, 'step': STEP, 'mode': config['mode'], 'parameters': {k: config[k] for k in
               ['snapshot_date', 'snapshot_app_id_quantile', 'twin_min_owners']},
-              'games': game_report(catalog, groups, interactions, app_id_cutoff), 'validation': 'passed'}
+              'games': game_report(catalog, groups, interactions, app_id_cutoff),
+              'reviewed_app_ids_not_in_sample': absent, 'validation': 'passed'}
     print('Report:', write_report(run_dir, STEP, report))
     print(json.dumps({k: v for k, v in report['games'].items() if k != 'merged_groups_list'}, indent=2, ensure_ascii=False))
     spark.stop()

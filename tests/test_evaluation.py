@@ -47,9 +47,10 @@ def test_genre_popularity_uses_main_genre_then_global(spark):
 
 def test_evaluate_hit_rate_ndcg_and_answer_sets(spark):
     targets = spark.createDataFrame([
-        ('u1', 'b', 'validation', True, True, True), ('u2', 'd', 'validation', True, False, False),
-        ('u3', 'q', 'validation', False, False, False), ('u4', 'a', 'validation', True, True, True),
-    ], 'user_id string, item_id string, split string, can_recommend boolean, can_bundle boolean, strong_target boolean')
+        ('u1', 'b', 'validation', True, True, True, 'mid'), ('u2', 'd', 'validation', True, False, False, 'niche'),
+        ('u3', 'q', 'validation', False, False, False, 'niche'), ('u4', 'a', 'validation', True, True, True, 'popular'),
+    ], 'user_id string, item_id string, split string, can_recommend boolean, can_bundle boolean, strong_target boolean, '
+       'popularity_band string')
     tiers = spark.createDataFrame([('u1', '3-9'), ('u2', '3-9'), ('u3', '20+'), ('u4', '20+')],
                                   'user_id string, eval_group string')
     train = spark.createDataFrame([('u1', 'z', 5)], TRAIN)
@@ -57,7 +58,7 @@ def test_evaluate_hit_rate_ndcg_and_answer_sets(spark):
                                   ('u3', 'a', 1)], 'user_id string, item_id string, rank int')
     tables = {'targets': targets, 'tiers': tiers, 'train': train,
               'games_report': {'games': {'split_on_merged_ids': True}}}
-    result = harness.evaluate(recs, tables, popularity_frame(spark), 'validation', [1, 2], 10, 'test_model')
+    result = harness.evaluate(recs, tables, popularity_frame(spark), 'validation', [1, 2], [25, 45], 'test_model')
     metric = {(m['players'], m['answer_set']): m for m in result['metrics']}
     everyone = metric[('all players', 'all')]
     assert everyone['answers'] == 4 and everyone['hit@1'] == 0 and everyone['hit@2'] == pytest.approx(0.25)
@@ -65,21 +66,26 @@ def test_evaluate_hit_rate_ndcg_and_answer_sets(spark):
     assert metric[('all players', 'recommendable')]['answers'] == 3
     assert metric[('all players', 'bundle')]['answers'] == 2 and metric[('all players', 'bundle')]['hit@2'] == 0.5
     assert metric[('all players', 'strong')]['hit@2'] == pytest.approx(0.5)
+    assert metric[('all players', 'less_popular')]['answers'] == 3
+    assert metric[('all players', 'less_popular')]['hit@2'] == pytest.approx(1 / 3)   # u1 finds b
     assert metric[('3-9', 'all')]['hit@2'] == pytest.approx(0.5)
     assert result['players_with_short_lists'] == 2   # u3 has one game, u4 none
     assert result['beyond_accuracy']['@1']['catalog_coverage'] == pytest.approx(1 / 5)
     assert result['beyond_accuracy']['@1']['little_known_share'] == 0
+    # Top 2: a (50 players, popular) three times, b (40, mid) twice.
+    at2 = result['beyond_accuracy']['@2']
+    assert at2['popular_share'] == pytest.approx(3 / 5) and at2['mid_share'] == pytest.approx(2 / 5)
 
 
 def test_evaluate_rejects_owned_or_unrecommendable_games(spark):
-    targets = spark.createDataFrame([('u', 'b', 'validation', True, True, True)],
+    targets = spark.createDataFrame([('u', 'b', 'validation', True, True, True, 'mid')],
                                     'user_id string, item_id string, split string, can_recommend boolean, '
-                                    'can_bundle boolean, strong_target boolean')
+                                    'can_bundle boolean, strong_target boolean, popularity_band string')
     tables = {'targets': targets, 'tiers': spark.createDataFrame([('u', '3-9')], 'user_id string, eval_group string'),
               'train': spark.createDataFrame([('u', 'a', 5)], TRAIN), 'games_report': {'games': {}}}
     owned = spark.createDataFrame([('u', 'a', 1)], 'user_id string, item_id string, rank int')
     with pytest.raises(AssertionError, match='owned'):
-        harness.evaluate(owned, tables, popularity_frame(spark), 'validation', [1], 100, 'm')
+        harness.evaluate(owned, tables, popularity_frame(spark), 'validation', [1], [100, 1000], 'm')
     unknown = spark.createDataFrame([('u', 'zz', 1)], 'user_id string, item_id string, rank int')
     with pytest.raises(AssertionError, match='not recommendable'):
-        harness.evaluate(unknown, tables, popularity_frame(spark), 'validation', [1], 100, 'm')
+        harness.evaluate(unknown, tables, popularity_frame(spark), 'validation', [1], [100, 1000], 'm')

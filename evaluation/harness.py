@@ -5,14 +5,15 @@ A recommender hands over its top-K lists as a Spark frame with columns
 
 - checks the lists: ranks 1..K without gaps or repeats, only recommendable
   games, never a game the player owns in training;
-- scores them on four answer sets (all hidden games, recommendable hidden
+- scores them on five answer sets (all hidden games, recommendable hidden
   games, hidden games with a known price that a budgeted bundle could hold,
-  strong hidden games), overall and per evaluation group (3-9, 10-19,
-  20+ training games): hit rate@K (equal to recall@K with one hidden game per
-  player) and NDCG@K;
-- measures what is recommended: catalog coverage, share of little-known games
-  (fewer than ``little_known_max_players`` training players) and novelty
-  (mean -log2 of a game's share of training players).
+  strong hidden games, hidden games outside the popular band), overall and per
+  evaluation group (3-9, 10-19, 20+ training games): hit rate@K (equal to
+  recall@K with one hidden game per player) and NDCG@K;
+- measures what is recommended: catalog coverage, the share of recommended
+  games in each popularity band (``popularity_band_edges``: popular, mid,
+  niche; ``little_known_share`` is the niche share) and novelty (mean -log2 of
+  a game's share of training players).
 
 A player the recommender returns nothing for counts as a miss; nobody is
 dropped. Popularity is counted from training data only.
@@ -25,7 +26,7 @@ from pyspark.sql import Window, functions as F
 
 from cleaning.common import read_report
 
-ANSWER_SETS = ('all', 'recommendable', 'bundle', 'strong')
+ANSWER_SETS = ('all', 'recommendable', 'bundle', 'strong', 'less_popular')
 
 
 def load_run(spark, run_dir):
@@ -34,6 +35,7 @@ def load_run(spark, run_dir):
         'train': read('features/train_visible_interactions'),
         'targets': read('features/heldout_targets'),
         'genre_scores': read('features/user_genre_scores'),
+        'game_popularity': read('features/game_popularity'),
         'tiers': read('features/user_tiers'),
         'groups': read('games/game_groups').withColumnRenamed('game_group_id', 'item_id'),
         'games_report': read_report(run_dir, '02_game_cleaning'),
@@ -127,7 +129,7 @@ def check_recommendations(recs, popularity, owned, k):
         raise AssertionError('A recommended game is already owned in training')
 
 
-def evaluate(recs, tables, popularity, split, ks, little_known_max_players, model):
+def evaluate(recs, tables, popularity, split, ks, band_edges, model):
     """Metrics for one recommender on one split. `recs` must cover the split's players."""
     max_k = max(ks)
     owned = tables['train']
@@ -136,7 +138,7 @@ def evaluate(recs, tables, popularity, split, ks, little_known_max_players, mode
                .join(tables['tiers'].select('user_id', 'eval_group'), 'user_id', 'left')
                .join(recs.select('user_id', 'item_id', 'rank'), ['user_id', 'item_id'], 'left'))
     answer_flags = {'all': F.lit(True), 'recommendable': F.col('can_recommend'), 'bundle': F.col('can_bundle'),
-                    'strong': F.col('strong_target')}
+                    'strong': F.col('strong_target'), 'less_popular': F.col('popularity_band') != 'popular'}
     metrics = []
     for group_col in [F.lit('all players'), F.col('eval_group')]:
         grouped = answers.withColumn('_group', group_col)
@@ -163,17 +165,22 @@ def evaluate(recs, tables, popularity, split, ks, little_known_max_players, mode
     scored = recs.join(split_users, 'user_id').join(popularity.select('item_id', 'train_players'), 'item_id')
     n_players = owned.filter('playtime_min > 0').select('user_id').distinct().count()
     candidates = popularity.count()
+    low, high = band_edges
     beyond = {}
     for k in ks:
         top = scored.filter(F.col('rank') <= k)
         row = top.agg(F.countDistinct('item_id').alias('items'),
-                      F.avg((F.col('train_players') < little_known_max_players).cast('double')).alias('little'),
+                      F.avg((F.col('train_players') < low).cast('double')).alias('little'),
+                      F.avg(((F.col('train_players') >= low) & (F.col('train_players') < high)).cast('double'))
+                      .alias('mid'),
+                      F.avg((F.col('train_players') >= high).cast('double')).alias('popular'),
                       F.avg(-F.log2((F.col('train_players') + 1) / F.lit(n_players + 1))).alias('novelty')).first()
         beyond[f'@{k}'] = {'catalog_coverage': row['items'] / candidates if candidates else None,
+                           'popular_share': row['popular'], 'mid_share': row['mid'],
                            'little_known_share': row['little'], 'novelty_bits': row['novelty']}
     return {'model': model, 'split': split, 'ks': list(ks), 'players': split_users.count(),
             'players_with_short_lists': short_lists, 'recommendable_games': candidates,
-            'little_known_max_players': little_known_max_players,
+            'popularity_band_edges': list(band_edges),
             'split_on_merged_ids': bool(tables['games_report']['games'].get('split_on_merged_ids')),
             'metrics': metrics, 'beyond_accuracy': beyond}
 
