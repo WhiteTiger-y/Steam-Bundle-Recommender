@@ -27,6 +27,7 @@ evaluation/
 ├── harness.py                metrics, answer sets, popularity recommenders
 └── 01_popularity_baselines.ipynb
 models/                       ALS (Track B)
+extra_data/                   optional 2026 libraries for the same players (separate data set)
 notebooks/
 ├── eda/                      one notebook per raw data file
 └── relations_of_data/        how the files relate (one row per game)
