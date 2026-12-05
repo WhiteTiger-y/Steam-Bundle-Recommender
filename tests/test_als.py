@@ -91,3 +91,19 @@ def test_sample_players_is_deterministic_and_respects_min_played(spark):
     again = {r.user_id for r in als.sample_players(tiers, users, 10, 0.5).collect()}
     assert first == again and 40 < len(first) < 110
     assert all(int(u[1:]) < 300 and int(u[1:]) % 20 >= 10 for u in first)
+
+
+def test_gem_multiplier_fades_with_players():
+    m = als.gem_multiplier([0, 100, 1000, 10000], strength=0.5, k=100)
+    np.testing.assert_allclose(m, [1.5, 1.25, 1 + 0.5 * 100 / 1100, 1 + 0.5 * 100 / 10100])
+    assert np.all(np.diff(m) < 0)
+
+
+def test_item_multiplier_lifts_lesser_known_games_into_the_list():
+    users = np.array([[1.0]], dtype=np.float32)
+    items = np.array([[1.0], [0.8], [-0.5]], dtype=np.float32)   # popular, niche, disliked
+    plain, _ = als.score_top_k(users, items, 1)
+    boosted, scores = als.score_top_k(users, items, 3, item_multiplier=np.array([1.0, 1.5, 3.0], dtype=np.float32))
+    assert plain[0].tolist() == [0]
+    assert boosted[0].tolist() == [1, 0, 2]          # 0.8 x 1.5 = 1.2 beats 1.0
+    assert scores[0, 2] == np.float32(-0.5)          # negative scores are not multiplied

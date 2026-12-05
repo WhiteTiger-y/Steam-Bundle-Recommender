@@ -10,10 +10,11 @@ lists to `evaluation/harness.py`, the same way the popularity baselines do.
 | `als.py` | shared code: ratings, Spark ALS training, numpy scoring that skips owned games, fold-in for new players, saving |
 | `01_als.py` / `.ipynb` | train ALS, score it with the harness next to the baselines, save the best run |
 | `02_als_cold_start.py` / `.ipynb` | cold-player test: stand-in players left out of training, folded in with 1, 3, 5, 10 or all known games, scored next to popularity |
+| `03_gem_boost.py` / `.ipynb` | gem boost: ALS scores x `1 + strength x k / (players + k)`, a lift that fades as a game gets players; strengths scored by the harness, trade-off chart, optional boosted bundle candidates |
 
 Run `01_als` after `evaluation/01_popularity_baselines` (it reads the baselines'
 saved results for the comparison), then `02_als_cold_start` (it reuses the best
-settings from `01_als`). Edit the `.py`; rebuild the notebook with
+settings from `01_als`) and `03_gem_boost` (it reuses the saved ALS model). Edit the `.py`; rebuild the notebook with
 `python tools/build_notebook.py models/01_als.py`.
 
 - Reads: `<run>/features/` and `<run>/games/` only (through the harness tables).
@@ -24,6 +25,9 @@ settings from `01_als`). Edit the `.py`; rebuild the notebook with
   `02_als_cold_start` writes `<run>/models/als_cold_start/` (`cold_start.csv`,
   `cold_start.png`, `results.json`); it covers a sample of players, so it stays
   out of `<run>/evaluation/`.
+  `03_gem_boost` saves each strength's scores to `<run>/evaluation/als_..._gem<strength>__<split>.json`,
+  the trade-off to `<run>/models/gem_boost/` and, once a strength is chosen,
+  `<run>/models/als_gem/bundle_candidates`.
 - Tests: `tests/test_als.py` (ratings, scoring, and fold-in checked against Spark's own factors).
 
 The content model and the blend are planned by their owners (see the sprint plan).

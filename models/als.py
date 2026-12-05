@@ -134,9 +134,12 @@ def fit_als(ratings, rank=64, reg_param=0.05, alpha=10.0, max_iter=10, seed=42):
 # Scoring
 # ---------------------------------------------------------------------------
 
-def score_top_k(user_vecs, item_vecs, k, excluded_rows=None, excluded_cols=None, block=1024):
+def score_top_k(user_vecs, item_vecs, k, excluded_rows=None, excluded_cols=None, block=1024,
+                item_multiplier=None):
     """Top-k columns per row of user_vecs @ item_vecs.T, skipping excluded (row, col) pairs.
 
+    item_multiplier (one value per item column) scales positive scores before ranking,
+    for the gem boost; scores at or below zero are left as they are.
     Returns (cols, scores), each of shape (n_users, k); missing slots have col -1.
     """
     n_users, n_items = len(user_vecs), len(item_vecs)
@@ -152,6 +155,8 @@ def score_top_k(user_vecs, item_vecs, k, excluded_rows=None, excluded_cols=None,
     for start in range(0, n_users, block):
         stop = min(start + block, n_users)
         s = user_vecs[start:stop] @ item_vecs.T
+        if item_multiplier is not None:
+            s = np.where(s > 0, s * item_multiplier[None, :], s).astype(np.float32)
         lo, hi = np.searchsorted(ex_rows, [start, stop])
         s[ex_rows[lo:hi] - start, ex_cols[lo:hi]] = -np.inf
         top = np.argpartition(-s, k_eff - 1, axis=1)[:, :k_eff]
@@ -163,7 +168,7 @@ def score_top_k(user_vecs, item_vecs, k, excluded_rows=None, excluded_cols=None,
     return cols, scores
 
 
-def recommend(fm, users, candidates, owned, k, user_ids=None, user_vecs=None, work_dir=None):
+def recommend(fm, users, candidates, owned, k, user_ids=None, user_vecs=None, work_dir=None, item_boost=None):
     """Top-k recommendable, unowned games per player as a Spark frame (user_id, item_id, rank, score).
 
     users:      user_id                players to recommend for
@@ -173,6 +178,7 @@ def recommend(fm, users, candidates, owned, k, user_ids=None, user_vecs=None, wo
     players without factors get no list and count as misses.
     Pass user_ids and user_vecs to score folded-in players instead of trained ones.
     work_dir holds the result as Parquet (a temporary folder when not given).
+    item_boost: optional pandas Series of score multipliers indexed by item_id (missing = 1).
     """
     spark = users.sparkSession
     allowed = {r['item_id'] for r in candidates.select('item_id').collect()}
@@ -186,8 +192,12 @@ def recommend(fm, users, candidates, owned, k, user_ids=None, user_vecs=None, wo
     col_of = pd.Series(np.arange(len(item_ids)), index=pd.Index(item_ids, dtype=object))
     ex = to_pandas(owned.select('user_id', 'item_id').join(users.select('user_id').distinct(), 'user_id'))
     ex = ex[ex['user_id'].isin(row_of.index) & ex['item_id'].isin(col_of.index)]
+    multiplier = None
+    if item_boost is not None:
+        multiplier = item_boost.reindex(pd.Index(item_ids, dtype=object)).fillna(1.0).to_numpy(np.float32)
     top, scores = score_top_k(user_vecs, item_vecs, k,
-                              row_of.loc[ex['user_id']].to_numpy(), col_of.loc[ex['item_id']].to_numpy())
+                              row_of.loc[ex['user_id']].to_numpy(), col_of.loc[ex['item_id']].to_numpy(),
+                              item_multiplier=multiplier)
     rows, ranks = np.nonzero(top >= 0)
     pdf = pd.DataFrame({'user_id': np.asarray(user_ids, dtype=object)[rows].astype(str),
                         'item_id': item_ids[top[rows, ranks]].astype(str),
@@ -232,6 +242,22 @@ def fold_in_players(fm, history):
                             fm.params['reg_param'], fm.params['alpha']))
     rank = fm.item_vecs.shape[1]
     return np.asarray(ids, dtype=object), (np.vstack(vecs) if vecs else np.zeros((0, rank), np.float32))
+
+
+# ---------------------------------------------------------------------------
+# Gem boost: a lift for games ALS has little data on, fading as data grows
+# ---------------------------------------------------------------------------
+
+def gem_multiplier(players, strength, k=100):
+    """1 + strength * k / (players + k): large for games few players played, near 1 for popular ones."""
+    players = np.asarray(players, dtype=np.float64)
+    return 1.0 + strength * k / (players + k)
+
+
+def gem_boost(popularity, strength, k=100):
+    """Multiplier per game as a pandas Series indexed by item_id, from training players."""
+    pdf = to_pandas(popularity.select('item_id', 'train_players'))
+    return pd.Series(gem_multiplier(pdf['train_players'].to_numpy(), strength, k), index=pdf['item_id'].astype(object))
 
 
 # ---------------------------------------------------------------------------
