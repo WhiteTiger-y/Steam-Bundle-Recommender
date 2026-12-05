@@ -3,8 +3,10 @@ ipykernel>=6.29,<8
 numpy>=1.26
 pandas>=2.1,<4
 matplotlib>=3.8,<4
-# Parquet output of notebooks/relations_of_data/06_hidden_gems
+# Parquet output of notebooks/relations_of_data/06_hidden_gems; app tables (app/)
 pyarrow>=15,<25
+# Demo web app (app/)
+streamlit>=1.40,<2
 # Cleaning pipeline (cleaning/), evaluation harness (evaluation/) and their tests
 pyspark==3.5.7
 setuptools  # pyspark.ml imports distutils, removed in Python 3.12
