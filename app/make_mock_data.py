@@ -1,0 +1,328 @@
+"""Write deterministic mock Parquet files for every contract table.
+
+The app runs on these until the frozen run's export exists (Dec 6). Players,
+games and numbers are made up; the same seed always gives the same files, and
+every file passes ``app/contract.py``, cross-table checks included.
+
+    python app/make_mock_data.py                 # writes app/mock_data/
+    python app/make_mock_data.py --out some/dir --seed 7
+"""
+import argparse
+import itertools
+import json
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import pyarrow as pa  # noqa: E402
+import pyarrow.parquet as pq  # noqa: E402
+
+from app.contract import (EVAL_GROUPS, TABLES, ContractError, anonymize_user_id, arrow_schema,  # noqa: E402
+                          table_path, validate_folder)
+from app.settings import DEFAULT_USER_ID_SALT, MOCK_DATA_DIR  # noqa: E402
+
+SEED = 42
+N_PLAYERS = 200
+N_GAMES = 300
+K = 20
+MODELS = ('popularity', 'genre_popularity', 'hybrid')
+BUNDLE_MODEL = 'hybrid'
+BUDGETS = ((0.0, 20.0), (20.0, 40.0), (40.0, 80.0))
+METRIC_KS = (10, 20, 50)
+RUN_ID = 'mock-run'
+
+# Mirrors of config/local.example.json defaults
+TIER_EDGES = (5, 20)
+EVAL_EDGES = (10, 20)
+MIN_SPLIT_PLAYED = 5
+GENRE_SHRINKAGE = 10.0
+GENRE_CLIP = (-1.0, 1.5)
+NON_TASTE = {'Early Access', 'Free to Play', 'Massively Multiplayer'}
+LITTLE_KNOWN_MAX_PLAYERS = 5   # the harness uses 100 over ~70K players; scaled to 200 mock players
+
+GENRES = ['Action', 'Adventure', 'Casual', 'Indie', 'RPG', 'Racing', 'Simulation', 'Sports', 'Strategy']
+GENRE_WEIGHTS = [0.22, 0.14, 0.10, 0.22, 0.10, 0.04, 0.08, 0.04, 0.06]
+EXTRA_TAGS = ['Singleplayer', 'Multiplayer', 'Co-op', 'Open World', 'Story Rich', 'Pixel Graphics', 'Atmospheric',
+              'Difficult', 'Puzzle', 'Sci-fi', 'Fantasy', 'Horror', 'Survival', 'Great Soundtrack']
+ADJECTIVES = ['Crimson', 'Silent', 'Hollow', 'Iron', 'Neon', 'Lost', 'Burning', 'Frozen', 'Hidden', 'Wild',
+              'Broken', 'Golden', 'Shadow', 'Electric', 'Quiet', 'Endless', 'Paper', 'Clockwork']
+NOUNS = ['Harbor', 'Frontier', 'Garden', 'Circuit', 'Kingdom', 'Signal', 'Orchard', 'Station', 'Labyrinth',
+         'Voyage', 'Archive', 'Summit', 'Colony', 'Engine', 'Tide', 'Lantern']
+PRICES = [0.99, 2.99, 4.99, 9.99, 14.99, 19.99, 29.99, 39.99, 59.99]
+PRICE_WEIGHTS = [0.06, 0.12, 0.16, 0.22, 0.16, 0.12, 0.08, 0.05, 0.03]
+LABEL_WEIGHT = {'like': 1.0, 'inferred_like': 0.55, 'unknown': 0.15, 'not_like': 0.0}
+
+
+def make_games(rng):
+    names = [f'{a} {n}' for a, n in itertools.product(ADJECTIVES, NOUNS)]
+    rng.shuffle(names)
+    names = [names[i % len(names)] + (' II' if i >= len(names) else '') for i in range(N_GAMES)]
+    rows = []
+    for i in range(N_GAMES):
+        has_metadata = rng.random() > 0.05
+        genres = sorted(rng.choice(GENRES, size=rng.integers(1, 4), replace=False, p=GENRE_WEIGHTS).tolist())
+        free = has_metadata and rng.random() < 0.10
+        if not has_metadata:
+            genres, tags, is_free, price = [], [], None, None
+        else:
+            tags = genres + sorted(rng.choice(EXTRA_TAGS, size=rng.integers(2, 6), replace=False).tolist())
+            is_free = bool(free)
+            price = 0.0 if free else (None if rng.random() < 0.03 else float(rng.choice(PRICES, p=PRICE_WEIGHTS)))
+            if free:
+                genres = genres + ['Free to Play']
+        rows.append({'item_id': str(900000 + 10 * i), 'name': names[i], 'genres_clean': genres, 'tags': tags,
+                     'list_price': price, 'can_price': price is not None, 'is_free': is_free,
+                     'can_recommend': bool(rng.random() > 0.08)})
+    games = pd.DataFrame(rows)
+    popularity = rng.pareto(1.1, N_GAMES) + 0.05
+    return games, popularity / popularity.sum()
+
+
+def make_library(rng, games, popularity):
+    raw_names = [f'mock_player_{i:04d}' for i in range(N_PLAYERS)]
+    user_ids = [anonymize_user_id(name, salt=DEFAULT_USER_ID_SALT) for name in raw_names]
+    rows = []
+    for user_id in user_ids:
+        if rng.random() < 0.15:
+            continue  # empty library
+        size = int(np.clip(rng.lognormal(2.8, 1.0), 1, 150))
+        owned = rng.choice(len(games), size=size, replace=False, p=popularity)
+        never_plays = rng.random() < 0.05
+        for index in owned:
+            draw = rng.random()
+            if draw < 0.02:
+                minutes = None
+            elif never_plays or draw < 0.38:
+                minutes = 0
+            else:
+                minutes = int(rng.lognormal(6.0, 1.5)) + 1
+            status = 'unknown' if minutes is None else ('unplayed' if minutes == 0 else 'played')
+            label = (str(rng.choice(['like', 'inferred_like', 'unknown', 'not_like'], p=[0.15, 0.30, 0.52, 0.03]))
+                     if status == 'played' else 'unknown')
+            rows.append({'user_id': user_id, 'item_id': games['item_id'].iat[index], 'play_status': status,
+                         'playtime_min': minutes, 'preference_label': label})
+    library = pd.DataFrame(rows).sort_values(['user_id', 'item_id'], ignore_index=True)
+    library['playtime_min'] = library['playtime_min'].astype('Int64')
+    # The two hidden games (validation, test) of each evaluated player have no training label.
+    played = library[library['play_status'] == 'played']
+    evaluated = played.groupby('user_id')['item_id'].transform('size') >= MIN_SPLIT_PLAYED
+    hidden = played[evaluated].groupby('user_id').sample(n=2, random_state=rng.integers(2**31)).index
+    library['preference_label'] = library['preference_label'].astype(object)
+    library.loc[hidden, 'preference_label'] = None
+    return user_ids, library
+
+
+def make_profile(user_ids, library):
+    counts = (library.assign(played=library['play_status'] == 'played',
+                             unplayed=library['play_status'] == 'unplayed')
+              .groupby('user_id').agg(library_owned_games=('item_id', 'size'),
+                                      library_played_games=('played', 'sum'),
+                                      library_unplayed_games=('unplayed', 'sum')))
+    profile = (pd.DataFrame({'user_id': user_ids}).join(counts, on='user_id')
+               .fillna(0).astype({c: 'int64' for c in counts.columns}))
+    owned, played = profile['library_owned_games'], profile['library_played_games']
+    profile['user_tier'] = np.select(
+        [owned == 0, played == 0, played < TIER_EDGES[0], played < TIER_EDGES[1]],
+        ['no_games', 'unplayed_library', 'cold', 'medium'], 'warm')
+    profile['backlog_share'] =profile['library_unplayed_games'] / owned.where(owned > 0)
+    train_played = played - 2
+    profile['eval_group'] = np.select(
+        [played < MIN_SPLIT_PLAYED, train_played < EVAL_EDGES[0], train_played < EVAL_EDGES[1]],
+        [None, f'{MIN_SPLIT_PLAYED - 2}-{EVAL_EDGES[0] - 1}', f'{EVAL_EDGES[0]}-{EVAL_EDGES[1] - 1}'],
+        f'{EVAL_EDGES[1]}+')
+    return profile[TABLES['player_profile'].column_names]
+
+
+def make_genres(library, games):
+    """A small pandas copy of cleaning/03 user_genre_scores on the training-visible played games."""
+    genres_of = games.set_index('item_id')['genres_clean']
+    train = library[(library['play_status'] == 'played') & library['preference_label'].notna()].copy()
+    train['genres'] = train['item_id'].map(lambda i: [g for g in genres_of[i] if g not in NON_TASTE])
+    train = train[train['genres'].map(len) > 0]
+    train['unit'] = 1.0 / train['genres'].map(len)
+    train['like'] = train['unit'] * train['preference_label'].map(LABEL_WEIGHT)
+    per = (train.explode('genres').rename(columns={'genres': 'genre'})
+           .groupby(['user_id', 'genre']).agg(played_games=('item_id', 'size'), exposure_weight=('unit', 'sum'),
+                                              like_weight=('like', 'sum')).reset_index())
+    population = per.groupby('genre').agg(e=('exposure_weight', 'sum'), lw=('like_weight', 'sum'))
+    population['share'] = population['e'] / population['e'].sum()
+    population['rate'] = population['lw'] / population['e']
+    users = per.groupby('user_id')['exposure_weight'].sum().rename('user_exposure')
+    grid = pd.MultiIndex.from_product([users.index, population.index], names=['user_id', 'genre'])
+    scores = (per.set_index(['user_id', 'genre']).reindex(grid).fillna(0).reset_index()
+              .join(users, on='user_id').join(population[['share', 'rate']], on='genre'))
+    k, (low, high) = GENRE_SHRINKAGE, GENRE_CLIP
+    share = (scores['exposure_weight'] + k * scores['share']) / (scores['user_exposure'] + k)
+    rate = (scores['like_weight'] + k * scores['rate']) / (scores['exposure_weight'] + k)
+    scores['exposure_score'] = np.log(share / scores['share']).clip(low, high)
+    scores['satisfaction_score'] = np.log(rate / scores['rate']).clip(low, high).where(scores['rate'] > 0)
+    scores['played_games'] = scores['played_games'].astype('int64')
+    return scores[TABLES['player_genres'].column_names]
+
+
+def make_recommendations(rng, profile, library, games, genres):
+    owned = library.groupby('user_id')['item_id'].agg(set)
+    candidates = games[games['can_recommend']]
+    by_pop = candidates.sort_values(['train_players', 'item_id'], ascending=[False, True])
+    exposure = genres.pivot(index='user_id', columns='genre', values='exposure_score')
+    main_genre = genres.sort_values(['played_games', 'genre'], ascending=[False, True]).groupby('user_id')['genre'].first()
+    max_players = max(int(games['train_players'].max()), 1)
+    rows = []
+    for user_id in profile['user_id']:
+        mine = owned.get(user_id, set())
+        pool = by_pop[~by_pop['item_id'].isin(mine)]
+        taste = exposure.loc[user_id] if user_id in exposure.index else None
+        lists = {}
+        lists['popularity'] = [(r.item_id, None, 'popular', f'Popular: {r.train_players} players have played it.')
+                               for r in pool.head(K).itertuples()]
+        if user_id in main_genre.index:
+            genre = main_genre[user_id]
+            match = pool['genres_clean'].map(lambda g: genre in g)
+            ordered = pd.concat([pool[match], pool[~match]]).head(K)
+            lists['genre_popularity'] = [
+                (r.item_id, None, 'genre_match', f'Popular among {genre} games, your most played genre.')
+                if genre in r.genres_clean else (r.item_id, None, 'popular', f'Popular: {r.train_players} players have played it.')
+                for r in ordered.itertuples()]
+        else:
+            lists['genre_popularity'] = lists['popularity']
+        scored = []
+        for r in pool.itertuples():
+            fit = [taste[g] for g in r.genres_clean if taste is not None and g in taste.index]
+            affinity = float(np.mean(fit)) if fit else 0.0
+            score = 0.5 * affinity + 0.3 * r.train_players / max_players + 0.2 * rng.random()
+            top = max(r.genres_clean, key=lambda g: taste[g] if taste is not None and g in taste.index else -9,
+                      default='')
+            if r.train_players <= LITTLE_KNOWN_MAX_PLAYERS and affinity > 0:
+                reason = ('hidden_gem', f'A little-known {top} game that fits your taste.')
+            elif affinity > 0.3:
+                reason = ('genre_match', f'You play more {top} games than most players.')
+            else:
+                reason = ('similar_players', 'Players with libraries like yours play it.')
+            scored.append((round(score, 4), r.item_id, *reason))
+        scored.sort(key=lambda s: (-s[0], s[1]))
+        lists['hybrid'] = [(item, score, kind, text) for score, item, kind, text in scored[:K]]
+        for model in MODELS:
+            for rank, (item, score, kind, text) in enumerate(lists[model], start=1):
+                rows.append({'user_id': user_id, 'model': model, 'rank': rank, 'item_id': item, 'score': score,
+                             'reason_type': kind, 'reason_text': text})
+    recs = pd.DataFrame(rows)
+    recs['score'] = recs['score'].astype('float64')
+    return recs[TABLES['recommendations'].column_names]
+
+
+def make_bundles(rng, recs, games):
+    price = games.set_index('item_id')['list_price']
+    priced = recs[(recs['model'] == BUNDLE_MODEL) & (recs['item_id'].map(price) > 0)]
+    rows = []
+    for user_id, picks in priced.groupby('user_id', sort=True):
+        picks = picks.sort_values('rank')
+        bundle_rank = 0
+        for low, high in BUDGETS:
+            discount = float(rng.choice([0.10, 0.15, 0.20, 0.25]))
+            chosen, total = [], 0.0
+            for r in picks.itertuples():
+                cost = price[r.item_id]
+                if (total + cost) * (1 - discount) <= high:
+                    chosen.append(r)
+                    total += cost
+                if len(chosen) == 5:
+                    break
+            bundle_price = round(total * (1 - discount), 2)
+            if len(chosen) < 3 or bundle_price < low:
+                continue
+            bundle_rank += 1
+            rows.append({'user_id': user_id, 'model': BUNDLE_MODEL, 'bundle_rank': bundle_rank,
+                         'item_ids': [r.item_id for r in chosen], 'list_total': round(total, 2),
+                         'bundle_price': bundle_price, 'budget_low': low, 'budget_high': high,
+                         'reasons': [r.reason_text for r in chosen]})
+    return pd.DataFrame(rows)[TABLES['bundles'].column_names]
+
+
+def make_metrics(rng, profile):
+    groups = profile['eval_group'].value_counts()
+    evaluated = int(groups.sum())
+    sizes = {'all players': evaluated, **{g: int(groups.get(g, 0)) for g in EVAL_GROUPS}}
+    base = {'popularity': 0.08, 'genre_popularity': 0.10, 'hybrid': 0.14}
+    params = {'popularity': {}, 'genre_popularity': {'fallback': 'popularity'},
+              'hybrid': {'rank': 32, 'reg': 0.1, 'alpha': 20, 'content_weight': 0.5}}
+    group_factor = {'all players': 1.0, '3-9': 0.8, '10-19': 1.0, '20+': 1.2}
+    set_factor = {'all': (1.0, 1.0), 'recommendable': (1.1, 0.9), 'strong': (0.9, 0.55)}
+    beyond = {'popularity': (0.02, 0.0, 2.5), 'genre_popularity': (0.05, 0.03, 3.2), 'hybrid': (0.20, 0.25, 5.0)}
+    rows = []
+    for model in MODELS:
+        for k in METRIC_KS:
+            coverage, little, novelty = beyond[model]
+            scale = (k / 10) ** 0.6
+            extra = {'catalog_coverage': round(min(1.0, coverage * scale * (1 + 0.1 * rng.random())), 4),
+                     'little_known_share': round(little * (1 + 0.1 * rng.random()), 4),
+                     'novelty_bits': round(novelty + 0.3 * rng.random(), 4)}
+            for answer_set, (hit_factor, size_factor) in set_factor.items():
+                for group, size in sizes.items():
+                    answers = int(round(size * size_factor))
+                    hit = min(1.0, base[model] * scale * hit_factor * group_factor[group] * (0.9 + 0.2 * rng.random()))
+                    ndcg = hit * (0.55 - 0.05 * math.log(k / 10))
+                    rows.append({'run_id': RUN_ID, 'model': model, 'params': json.dumps(params[model], sort_keys=True),
+                                 'split': 'validation', 'answer_set': answer_set, 'eval_group': group,
+                                 'answers': answers, 'k': k,
+                                 'hit_rate': round(hit, 4) if answers else None,
+                                 'ndcg': round(ndcg, 4) if answers else None, **extra})
+    metrics = pd.DataFrame(rows)
+    metrics[['hit_rate', 'ndcg']] = metrics[['hit_rate', 'ndcg']].astype('float64')
+    return metrics[TABLES['metrics'].column_names]
+
+
+def make_tables(seed=SEED) -> dict:
+    """Every contract table as a pandas frame; the same seed gives the same frames."""
+    rng = np.random.default_rng(seed)
+    games, popularity = make_games(rng)
+    user_ids, library = make_library(rng, games, popularity)
+    played = library[(library['play_status'] == 'played') & library['preference_label'].notna()]
+    games['train_players'] = games['item_id'].map(played['item_id'].value_counts()).fillna(0).astype('int64')
+    games = games[TABLES['games'].column_names]
+    profile = make_profile(user_ids, library)
+    genres = make_genres(library, games)
+    recs = make_recommendations(rng, profile, library, games, genres)
+    return {
+        'player_profile': profile,
+        'player_library': library[TABLES['player_library'].column_names],
+        'player_genres': genres,
+        'games': games,
+        'recommendations': recs,
+        'bundles': make_bundles(rng, recs, games),
+        'metrics': make_metrics(rng, profile),
+    }
+
+
+def write_mock_data(out_dir=MOCK_DATA_DIR, seed=SEED) -> Path:
+    """Write every table to <out_dir>/<table>.parquet and check the folder against the contract."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, frame in make_tables(seed).items():
+        table = pa.Table.from_pandas(frame, schema=arrow_schema(name), preserve_index=False)
+        pq.write_table(table.replace_schema_metadata(None), table_path(out_dir, name))
+    problems = [p for found in validate_folder(out_dir).values() for p in found]
+    if problems:
+        raise ContractError(problems)
+    return out_dir
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--out', type=Path, default=MOCK_DATA_DIR, help='output folder (default: app/mock_data)')
+    parser.add_argument('--seed', type=int, default=SEED)
+    args = parser.parse_args(argv)
+    out_dir = write_mock_data(args.out, args.seed)
+    for name in TABLES:
+        rows = pq.read_metadata(table_path(out_dir, name)).num_rows
+        print(f'{name:16} {rows:6,} rows')
+    print(f'Wrote {out_dir} (seed {args.seed}); all tables pass the contract.')
+
+
+if __name__ == '__main__':
+    main()
