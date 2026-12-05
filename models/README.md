@@ -3,15 +3,20 @@
 Recommenders that learn from training data. Each notebook hands its top-K
 lists to `evaluation/harness.py`, the same way the popularity baselines do.
 
-Track B (this folder's owner) plans:
+## Track B: ALS
 
 | File | What it does |
 |---|---|
-| `als.py` | shared code: ratings from confidence weights, Spark ALS, fold-in for new players, scoring |
-| `01_als.py` / `.ipynb` | implicit ALS: compare confidence options, tune on validation, simulated cold players |
+| `als.py` | shared code: ratings, Spark ALS training, numpy scoring that skips owned games, fold-in for new players, saving |
+| `01_als.py` / `.ipynb` | train ALS, score it with the harness next to the baselines, save the best run |
 
-The content model and the blend are planned by their owners (see the sprint
-plan); they may live here or in their own folder.
+Run it after `evaluation/01_popularity_baselines` (it reads the baselines' saved
+results for the comparison). Edit the `.py`; rebuild the notebook with
+`python tools/build_notebook.py models/01_als.py`.
 
-Reads: `<run>/features/` and `<run>/games/` only.
-Writes: `<run>/models/<model>/` (factors, top-K lists) for the blend, bundles and the app.
+- Reads: `<run>/features/` and `<run>/games/` only (through the harness tables).
+- Writes: `<run>/evaluation/als_*__<split>.json` (scores) and `<run>/models/als/`
+  (`item_factors`, `user_factors`, `top_k`, `params.json`) for the blend and the app.
+- Tests: `tests/test_als.py` (ratings, scoring, and fold-in checked against Spark's own factors).
+
+The content model and the blend are planned by their owners (see the sprint plan).

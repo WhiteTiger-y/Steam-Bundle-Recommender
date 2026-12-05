@@ -1,0 +1,73 @@
+import numpy as np
+import pytest
+
+from models import als
+
+PREFS = ('user_id string, item_id string, playtime_min long, play_status string, '
+         'preference_weight double, is_explicit_negative boolean')
+
+
+def prefs_frame(spark):
+    return spark.createDataFrame([
+        ('u', '10', 600, 'played', 1.0, False),    # liked, 10 hours
+        ('u', '20', 30, 'played', 0.15, False),    # played a little
+        ('u', '30', 0, 'unplayed', 0.0, False),    # owned, never played
+        ('u', '40', 60, 'played', 0.0, True),      # played, negative review
+    ], PREFS)
+
+
+def ratings_of(frame):
+    return {r.item_id: round(r.rating, 4) for r in frame.collect()}
+
+
+def test_ratings_keep_positives_and_add_negatives_only_on_request(spark):
+    prefs = prefs_frame(spark)
+    assert ratings_of(als.als_ratings(prefs, 'preference_weight')) == {'10': 1.0, '20': 0.15}
+    assert ratings_of(als.als_ratings(prefs, 'log_hours')) == {
+        '10': round(np.log1p(10.0), 4), '20': round(np.log1p(0.5), 4), '40': round(np.log1p(1.0), 4)}
+    assert ratings_of(als.als_ratings(prefs, 'preference_weight', negative_value=0.5)) == {
+        '10': 1.0, '20': 0.15, '30': -0.5, '40': -0.5}
+    with pytest.raises(ValueError):
+        als.als_ratings(prefs, 'stars')
+
+
+def test_model_name_is_readable():
+    assert als.model_name(dict(option='log_hours', rank=64, alpha=10, negative=0.0)) == 'als_log_hours_r64_a10'
+    assert als.model_name(dict(option='log_hours', rank=64, alpha=2.5, negative=0.5)) == 'als_log_hours_r64_a2.5_neg0.5'
+
+
+def test_score_top_k_skips_excluded_and_orders_by_score():
+    users = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
+    items = np.array([[3.0, 0.0], [2.0, 1.0], [0.0, 3.0], [1.0, 2.0]], dtype=np.float32)
+    cols, scores = als.score_top_k(users, items, 3, np.array([0, 1]), np.array([0, 2]), block=1)
+    assert cols[0].tolist() == [1, 3, 2]          # item 0 excluded for user 0
+    assert cols[1].tolist() == [3, 1, 0]          # item 2 excluded for user 1
+    assert np.all(np.diff(scores, axis=1) <= 0)
+    cols, _ = als.score_top_k(users, items[:2], 3, np.array([0]), np.array([0]))
+    assert cols[0].tolist() == [1, -1, -1]        # fewer candidates than k
+
+
+def test_fold_in_matches_spark_user_factors(spark):
+    """Folding a trained player back in against the final game factors must give
+    the factors Spark itself computed for that player (its last step solves users)."""
+    rng = np.random.default_rng(1)
+    rows = []
+    for u in range(30):
+        for g in rng.choice(40, size=8, replace=False):
+            rows.append((f'p{u:02d}', str(100 + g), float(rng.choice([1.0, 0.7, 0.15, -0.5]))))
+    ratings = spark.createDataFrame(rows, 'user_id string, item_id string, rating float')
+    fm = als.fit_als(ratings, rank=6, reg_param=0.1, alpha=5.0, max_iter=8)
+    for user in ['p00', 'p07', 'p21']:
+        mine = [(fm.item_pos[g], r) for (u, g, r) in rows if u == user]
+        folded = als.fold_in(fm.item_vecs, [m[0] for m in mine], [m[1] for m in mine], 0.1, 5.0)
+        np.testing.assert_allclose(folded, fm.user_vecs[fm.user_pos[user]], rtol=1e-3, atol=1e-4)
+
+
+def test_recommend_excludes_owned_and_non_candidates(spark):
+    fm = als.FactorModel(['a', 'b'], [[1.0, 0.0], [0.0, 1.0]], ['1', '2', '3', '4'],
+                         [[3.0, 0.0], [2.0, 1.0], [0.0, 3.0], [1.0, 2.0]], {})
+    users = spark.createDataFrame([('a',), ('b',), ('nobody',)], 'user_id string')
+    candidates = spark.createDataFrame([('1',), ('2',), ('3',)], 'item_id string')
+    owned = spark.createDataFrame([('a', '1'), ('b', '9')], 'user_id string, item_id string')
+    recs = {(r.user_id, r.rank): r.item_id for r in als.recommend(fm, users, candidates, owned, 2).collect()}
+    assert recs == {('a', 1): '2', ('a', 2): '3', ('b', 1): '3', ('b', 2): '2'}
