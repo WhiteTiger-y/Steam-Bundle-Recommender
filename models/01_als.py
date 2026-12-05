@@ -112,7 +112,7 @@ if __name__ == "__main__":
         fm.params.update(run)
         recs = als.recommend(fm, users, popularity, tables['train'], max_k,
                              work_dir=run_dir / 'models' / '_work' / name).cache()
-        result = harness.evaluate(recs, tables, popularity, split, ks, config['little_known_max_players'], name)
+        result = harness.evaluate(recs, tables, popularity, split, ks, config['popularity_band_edges'], name)
         result['params'] = fm.params
         harness.save_result(run_dir, result)
         overall = next(m for m in result['metrics'] if m['players'] == 'all players' and m['answer_set'] == 'all')
@@ -126,8 +126,8 @@ if __name__ == "__main__":
 #
 # Hit rate and NDCG at the middle K for every answer set and player group,
 # next to the popularity baselines saved by `evaluation/01`. Then coverage,
-# little-known share and novelty: popularity recommends almost nothing beyond
-# the hits.
+# the share of popular / mid / niche games (`popularity_band_edges`) and
+# novelty: popularity recommends almost nothing beyond the hits.
 
 # %%
 if __name__ == "__main__":
@@ -142,20 +142,39 @@ if __name__ == "__main__":
     print(json.dumps({r['model']: r['beyond_accuracy'][f'@{k}'] for r in baselines + results}, indent=2))
 
 # %% [markdown]
-# ## 6. Save the best run for the blend and the app
+# ## 6. Save the best run for the blend, the bundles and the app
 #
 # The best run by hit@K (all answers, all players) is written to
-# `<run>/models/als/`: game and player factors, each player's top-K list and
-# the settings. Players folded in later (cold-player test) reuse the game factors.
+# `<run>/models/als/`:
+#
+# - `item_factors`, `user_factors`, `params.json`: the model (folded-in players reuse the game factors);
+# - `top_k`: the evaluated lists (top `max(eval_k)`, training-visible ownership skipped);
+# - `bundle_candidates`: a longer list (top `CANDIDATE_K`) per evaluated player for
+#   the bundle step, skipping **every** owned game (hidden ones too, as a real offer
+#   must), with `popularity_band`, `can_bundle`, `can_anchor` and `list_price` from
+#   `features/game_popularity`. A "1 popular + 2 lesser-known" bundle takes its
+#   anchor from `can_anchor` rows and the rest from `mid` / `niche` rows with `can_bundle`.
 
 # %%
 if __name__ == "__main__":
     SAVE_BEST = True
+    CANDIDATE_K = 200
     if SAVE_BEST and results:
         def overall_hit(result):
             return next(m[f'hit@{k}'] for m in result['metrics']
                         if m['players'] == 'all players' and m['answer_set'] == 'all')
         best = max(results, key=overall_hit)
         fm, recs = models[best['model']]
-        print('Best:', best['model'], '->', als.save_model(spark, fm, recs, run_dir / 'models' / 'als'))
+        out = als.save_model(spark, fm, recs, run_dir / 'models' / 'als')
+        owned_all = spark.read.parquet(str(run_dir / 'features/game_interactions_full')).select('user_id', 'item_id')
+        bands = tables['game_popularity'].select('item_id', 'popularity_band', 'can_bundle', 'can_anchor', 'list_price')
+        candidates = (als.recommend(fm, users, popularity, owned_all, CANDIDATE_K,
+                                    work_dir=run_dir / 'models' / '_work' / 'candidates')
+                      .join(bands, 'item_id', 'left').withColumn('model', F.lit(best['model'])))
+        candidates.write.mode('overwrite').parquet(str(out / 'bundle_candidates'))
+        print('Best:', best['model'], '->', out)
+        (spark.read.parquet(str(out / 'bundle_candidates')).groupBy('popularity_band')
+         .agg(F.count('*').alias('candidates'), F.sum(F.col('can_anchor').cast('long')).alias('anchors'),
+              F.sum(F.col('can_bundle').cast('long')).alias('bundleable'))
+         .orderBy('popularity_band').show())
     spark.stop()
