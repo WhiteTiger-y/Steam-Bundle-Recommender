@@ -109,7 +109,7 @@ if __name__ == "__main__":
 
 # %%
 if __name__ == "__main__":
-    COLD_CHECK = True
+    COLD_CHECK = False   # True reruns the new-player check (about 10 minutes)
     CHECK_K = [0, 5, 10, 20]
     cold_rows = []
     if COLD_CHECK:
@@ -152,7 +152,7 @@ if __name__ == "__main__":
 
 # %%
 if __name__ == "__main__":
-    CHOSEN_K = None   # e.g. 10
+    CHOSEN_K = 10   # chosen on validation: near-best for all players, never clearly below Popular for new ones
     if CHOSEN_K is not None:
         out = run_dir / 'models' / 'blend'
         out.mkdir(parents=True, exist_ok=True)
