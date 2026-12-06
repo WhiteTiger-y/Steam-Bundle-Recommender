@@ -264,13 +264,14 @@ def gem_boost(popularity, strength, k=100):
 # Blend: ALS for players with history, popularity for new players
 # ---------------------------------------------------------------------------
 
-def blend_lists(als_recs, pop_recs, history, k_weight, k, depth=200):
+def blend_lists(als_recs, pop_recs, history, k_weight, k, depth=200, keep_parts=False):
     """Mix two ranked lists per player, trusting ALS more as the player's history grows.
 
     als_recs, pop_recs: user_id, item_id, rank (Spark). history: user_id, n (played games
     the model knows). Each list gives a rank score 1 (first) down to about 0 (rank `depth`),
     0 when the game is not in that list. blended = w * ALS + (1 - w) * popularity with
-    w = n / (n + k_weight); k_weight 0 means pure ALS. Returns user_id, item_id, rank, score.
+    w = n / (n + k_weight); k_weight 0 means pure ALS. Returns user_id, item_id, rank, score,
+    plus als_part (w * ALS) and pop_part ((1 - w) * popularity) when keep_parts is True.
     """
     def scored(recs, name):
         return (recs.filter(F.col('rank') <= depth)
@@ -281,9 +282,12 @@ def blend_lists(als_recs, pop_recs, history, k_weight, k, depth=200):
             .fillna(0.0, subset=['n']))
     weight = F.lit(1.0) if k_weight <= 0 else F.col('n') / (F.col('n') + F.lit(float(k_weight)))
     order = Window.partitionBy('user_id').orderBy(F.desc('score'), 'item_id')
-    return (both.withColumn('score', weight * F.col('s_als') + (1 - weight) * F.col('s_pop'))
+    parts = [F.col('als_part'), F.col('pop_part')] if keep_parts else []
+    return (both.withColumn('als_part', weight * F.col('s_als'))
+            .withColumn('pop_part', (1 - weight) * F.col('s_pop'))
+            .withColumn('score', F.col('als_part') + F.col('pop_part'))
             .withColumn('rank', F.row_number().over(order)).filter(F.col('rank') <= k)
-            .select('user_id', 'item_id', F.col('rank').cast('int').alias('rank'), 'score'))
+            .select('user_id', 'item_id', F.col('rank').cast('int').alias('rank'), 'score', *parts))
 
 
 # ---------------------------------------------------------------------------
