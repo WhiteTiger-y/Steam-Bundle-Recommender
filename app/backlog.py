@@ -35,7 +35,7 @@ def player_library(library: pd.DataFrame, games: pd.DataFrame, user_id: str) -> 
     joined = rows.merge(info, on='item_id', how='left', validate='many_to_one')
     joined['name'] = [display_name(n, i) for n, i in zip(joined['name'], joined['item_id'])]
     joined['genres'] = joined['genres_clean'].map(_as_list)  # arrays from Parquet; NaN for a game not in games
-    joined['list_price'] = joined['list_price'].where(joined['can_price'].fillna(False).astype(bool))
+    joined['list_price'] = joined['list_price'].where(joined['can_price'].eq(True))  # NaN (game not in games) -> False
     return (joined[LIBRARY_COLUMNS]
             .sort_values(['name', 'item_id'], key=lambda s: s.astype(str).str.lower(), kind='stable')
             .reset_index(drop=True))

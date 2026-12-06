@@ -13,6 +13,9 @@ those tables; ``docs/data_contract.md`` describes the same thing in prose.
   across tables (known players and games, nothing owned is recommended).
 - ``read_table(folder, name)``: read one table as pandas, validated.
 - ``anonymize_user_id(raw)``: the one definition of the player ID.
+- ``run_settings(frame)``: the run's edges, from which tiers, evaluation groups
+  and popularity bands are named (``eval_group_labels``, ``user_tiers``,
+  ``popularity_bands``). The app reads labels from there, never from config.
 
 Check a folder from the command line:
 
@@ -34,21 +37,27 @@ import pyarrow.parquet as pq
 from app.settings import data_dir, user_id_salt
 
 # ---------------------------------------------------------------------------
-# Allowed values. Several mirror config/local.example.json defaults; if the
-# frozen run changes those settings, change them here too.
+# Allowed values. The edges that name tiers, evaluation groups and popularity
+# bands come from the run (table run_settings); the genre-score range mirrors
+# config/local.example.json and must change here if the frozen run changes it.
 
 USER_ID_PATTERN = r'^u[0-9a-f]{12}$'
 USER_TIERS = ('no_games', 'unplayed_library', 'cold', 'medium', 'warm')
-EVAL_GROUPS = ('3-9', '10-19', '20+')                 # eval_group_edges [10, 20], min_split_played_games 5
-METRIC_GROUPS = ('all players',) + EVAL_GROUPS        # the harness's `players` column
+EVAL_GROUP_PATTERN = r'^([0-9]+-[0-9]+|[0-9]+\+)$'    # e.g. 3-9, 10-19, 20+ (see eval_group_labels)
+ALL_PLAYERS = 'all players'                           # the harness's `players` value for everyone
+METRIC_GROUP_PATTERN = r'^(all players|[0-9]+-[0-9]+|[0-9]+\+)$'
 PLAY_STATUSES = ('played', 'unplayed', 'unknown')
 PREFERENCE_LABELS = ('like', 'not_like', 'inferred_like', 'unknown')
+POPULARITY_BANDS = ('popular', 'mid', 'niche')
 REASON_TYPES = ('similar_players', 'genre_match', 'popular', 'hidden_gem')  # placeholder: to agree with Track B
-ANSWER_SETS = ('all', 'recommendable', 'strong')
+ANSWER_SETS = ('all', 'recommendable', 'bundle', 'strong', 'less_popular')  # evaluation/harness.py ANSWER_SETS
 SPLITS = ('validation', 'test')
+RUN_MODES = ('sample', 'full', 'mock')
+TIMESTAMP_PATTERN = r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 GENRE_SCORE_RANGE = (-1.0, 1.5)                       # genre_score_clip
 BUNDLE_SIZE = (3, 5)
 MONEY_TOLERANCE = 0.011                               # rounding to cents
+SHARE_TOLERANCE = 1e-6
 
 ARROW_TYPES = {
     'string': pa.string(),
@@ -104,8 +113,8 @@ TABLES = {t.name: t for t in [
         Column('library_unplayed_games', 'int64', min=0, doc='Owned games with zero playtime (unknown excluded).'),
         Column('backlog_share', 'float64', nullable=True, **_RATE,
                doc='library_unplayed_games / library_owned_games; null when nothing is owned.'),
-        Column('eval_group', 'string', nullable=True, allowed=EVAL_GROUPS,
-               doc='Evaluation group from training history; null when not in the split.'),
+        Column('eval_group', 'string', nullable=True, pattern=EVAL_GROUP_PATTERN,
+               doc='Evaluation group from training history (see eval_group_labels); null when not in the split.'),
     )),
     Table('player_library', 'One row per (player, owned game).', ('user_id', 'item_id'), (
         _user(), _item(),
@@ -131,7 +140,11 @@ TABLES = {t.name: t for t in [
         Column('can_price', 'bool', doc='list_price is known.'),
         Column('is_free', 'bool', nullable=True, doc='Store flag; null without store metadata.'),
         Column('can_recommend', 'bool', doc='A game, in the snapshot window, with a name.'),
+        Column('can_bundle', 'bool', doc='can_recommend and can_price: may go into a budgeted bundle.'),
         Column('train_players', 'int64', min=0, doc='Training players (popularity as the harness counts it).'),
+        Column('popularity_band', 'string', allowed=POPULARITY_BANDS,
+               doc='From train_players and the run\'s popularity band edges; niche = little-known.'),
+        Column('can_anchor', 'bool', doc='Popular, can_bundle and not free: a bundle\'s well-known game.'),
     )),
     Table('recommendations', 'Top-K list per (player, model).', ('user_id', 'model', 'rank'), (
         _user(),
@@ -160,14 +173,32 @@ TABLES = {t.name: t for t in [
         Column('params', 'string', doc='Model parameters as a JSON object.'),
         Column('split', 'string', allowed=SPLITS),
         Column('answer_set', 'string', allowed=ANSWER_SETS),
-        Column('eval_group', 'string', allowed=METRIC_GROUPS, doc="The harness's `players` value."),
+        Column('eval_group', 'string', pattern=METRIC_GROUP_PATTERN,
+               doc="The harness's `players` value: 'all players' or an evaluation group."),
         Column('answers', 'int64', min=0, doc='Hidden games in this answer set and group.'),
         Column('k', 'int64', min=1),
         Column('hit_rate', 'float64', nullable=True, **_RATE, doc='hit@K (= recall@K); null when answers is 0.'),
         Column('ndcg', 'float64', nullable=True, **_RATE, doc='ndcg@K; null when answers is 0.'),
         Column('catalog_coverage', 'float64', nullable=True, **_RATE, doc='Per (model, split, k).'),
-        Column('little_known_share', 'float64', nullable=True, **_RATE, doc='Per (model, split, k).'),
+        Column('popular_share', 'float64', nullable=True, **_RATE, doc='Share of recommended games that are popular.'),
+        Column('mid_share', 'float64', nullable=True, **_RATE, doc='Share in the mid band.'),
+        Column('little_known_share', 'float64', nullable=True, **_RATE, doc='Share in the niche band.'),
         Column('novelty_bits', 'float64', nullable=True, min=0.0, doc='Per (model, split, k).'),
+    )),
+    Table('run_settings', 'One row: the run the tables come from, and the settings that name its labels.',
+          ('run_id',), (
+        Column('run_id', 'string', doc='Cleaning run ID (the run folder name); "mock-run" for mock data.'),
+        Column('mode', 'string', allowed=RUN_MODES, doc='sample or full pipeline run; mock for mock data.'),
+        Column('user_tier_low', 'int64', min=1, doc='user_tier_edges[0]: cold below this many played games.'),
+        Column('user_tier_high', 'int64', min=1, doc='user_tier_edges[1]: warm from this many played games.'),
+        Column('min_split_played_games', 'int64', min=3, doc='Played games a player needs to be in the split.'),
+        Column('eval_group_low', 'int64', min=1, doc='eval_group_edges[0].'),
+        Column('eval_group_high', 'int64', min=1, doc='eval_group_edges[1].'),
+        Column('popularity_band_low', 'int64', min=1, doc='popularity_band_edges[0]: niche below this.'),
+        Column('popularity_band_high', 'int64', min=1, doc='popularity_band_edges[1]: popular from this.'),
+        Column('demo_players_per_tier', 'int64', nullable=True, min=1,
+               doc='Players exported per tier; null when every player was exported.'),
+        Column('exported_at', 'string', pattern=TIMESTAMP_PATTERN, doc='UTC time of the export, ISO 8601.'),
     )),
 ]}
 
@@ -187,6 +218,57 @@ def anonymize_user_id(raw_user_id: str, salt: str | None = None) -> str:
     """
     salt = user_id_salt() if salt is None else salt
     return 'u' + hashlib.sha256(f'{salt}:{raw_user_id}'.encode('utf-8')).hexdigest()[:12]
+
+
+def eval_group_labels(min_split_played_games: int, low: int, high: int) -> tuple:
+    """The evaluation groups, as cleaning/03 user_tiers names them: e.g. ('3-9', '10-19', '20+')."""
+    return (f'{min_split_played_games - 2}-{low - 1}', f'{low}-{high - 1}', f'{high}+')
+
+
+def popularity_bands(train_players, low: int, high: int) -> np.ndarray:
+    """popular from `high` training players, mid from `low`, niche below (cleaning/03 band_column)."""
+    players = np.asarray(train_players)
+    return np.where(players >= high, 'popular', np.where(players >= low, 'mid', 'niche'))
+
+
+def user_tiers(owned, played, low: int, high: int) -> np.ndarray:
+    """Serving tiers from owned and played game counts (cleaning/03 user_tiers)."""
+    owned, played = np.asarray(owned), np.asarray(played)
+    return np.select([owned == 0, played == 0, played < low, played < high],
+                     ['no_games', 'unplayed_library', 'cold', 'medium'], 'warm')
+
+
+@dataclass(frozen=True)
+class RunSettings:
+    """The one row of run_settings, as plain Python values."""
+    run_id: str
+    mode: str
+    tier_edges: tuple
+    min_split_played_games: int
+    eval_group_edges: tuple
+    popularity_band_edges: tuple
+    demo_players_per_tier: int | None
+    exported_at: str
+
+    @property
+    def eval_groups(self) -> tuple:
+        return eval_group_labels(self.min_split_played_games, *self.eval_group_edges)
+
+
+def run_settings(frame: pd.DataFrame) -> RunSettings:
+    """RunSettings from a run_settings frame (exactly one row)."""
+    if len(frame) != 1:
+        raise ContractError([f'run_settings: expected one row, found {len(frame)}'])
+    r = frame.iloc[0]
+    demo = r['demo_players_per_tier']
+    return RunSettings(
+        run_id=str(r['run_id']), mode=str(r['mode']),
+        tier_edges=(int(r['user_tier_low']), int(r['user_tier_high'])),
+        min_split_played_games=int(r['min_split_played_games']),
+        eval_group_edges=(int(r['eval_group_low']), int(r['eval_group_high'])),
+        popularity_band_edges=(int(r['popularity_band_low']), int(r['popularity_band_high'])),
+        demo_players_per_tier=None if pd.isna(demo) else int(demo),
+        exported_at=str(r['exported_at']))
 
 
 def arrow_schema(name: str) -> pa.Schema:
@@ -287,8 +369,12 @@ def _library_rules(df):
 
 
 def _games_rules(df):
+    anchor = (df['popularity_band'] == 'popular') & df['can_bundle'] & (df['list_price'].fillna(0) > 0)
     return (_count(df['can_price'] != df['list_price'].notna(), 'can_price does not match list_price being known')
-            + _count(df['can_recommend'] & df['name'].isna(), 'a recommendable game has no name'))
+            + _count(df['can_recommend'] & df['name'].isna(), 'a recommendable game has no name')
+            + _count(df['can_bundle'] != (df['can_recommend'] & df['can_price']),
+                     'can_bundle is not can_recommend and can_price')
+            + _count(df['can_anchor'] != anchor, 'can_anchor is not popular, can_bundle and priced above 0'))
 
 
 def _recommendation_rules(df):
@@ -312,10 +398,23 @@ def _metric_rules(df):
         except ValueError:
             return True
     both = df['hit_rate'].notna() & df['ndcg'].notna()
+    shares = df[['popular_share', 'mid_share', 'little_known_share']]
+    known = shares.notna().all(axis=1)
     return (_count(df['params'].map(not_json_object), 'params is not a JSON object')
             + _count((df['answers'] == 0) != df['hit_rate'].isna(), 'hit_rate must be null exactly when answers is 0')
             + _count((df['answers'] == 0) != df['ndcg'].isna(), 'ndcg must be null exactly when answers is 0')
-            + _count(both & (df['ndcg'] > df['hit_rate'] + 1e-9), 'ndcg is above hit_rate'))
+            + _count(both & (df['ndcg'] > df['hit_rate'] + 1e-9), 'ndcg is above hit_rate')
+            + _count(known & ((shares.sum(axis=1) - 1).abs() > SHARE_TOLERANCE),
+                     'popular_share, mid_share and little_known_share do not add up to 1')
+            + _count(~known & shares.notna().any(axis=1), 'the three band shares must be all known or all null'))
+
+
+def _run_settings_rules(df):
+    problems = [] if len(df) == 1 else [f'expected one row, found {len(df)}']
+    for name in ['user_tier', 'eval_group', 'popularity_band']:
+        problems += _count(df[f'{name}_low'] >= df[f'{name}_high'], f'{name}_low is not below {name}_high')
+    return problems + _count(df['eval_group_low'] <= df['min_split_played_games'] - 2,
+                             'eval_group_low must be above the smallest training history (min_split_played_games - 2)')
 
 
 ROW_RULES = {
@@ -325,6 +424,7 @@ ROW_RULES = {
     'recommendations': _recommendation_rules,
     'bundles': _bundle_rules,
     'metrics': _metric_rules,
+    'run_settings': _run_settings_rules,
 }
 
 
@@ -390,6 +490,10 @@ def _cross_table_problems(frames):
                 problems.append(f'{name}: {int((~flags.astype(bool)).sum())} games that cannot be recommended')
         if 'bundles' in frames:
             bundles = frames['bundles']
+            items = exploded['item_id']
+            bundleable = by_id['can_bundle'].reindex(items[items.isin(by_id.index)]).astype(bool)
+            if (~bundleable).sum():
+                problems.append(f'bundles: {int((~bundleable).sum())} games that cannot be bundled (can_bundle)')
             prices = by_id['list_price'].where(by_id['can_price'])
 
             def total(ids):
@@ -418,6 +522,36 @@ def _cross_table_problems(frames):
                      | (profile['library_unplayed_games'] != counts['unplayed'])).sum())
             if n:
                 problems.append(f'player_library: library counts differ from player_profile for {n} players')
+    if 'run_settings' in frames and len(frames['run_settings']) == 1:
+        problems += _settings_problems(run_settings(frames['run_settings']), frames)
+    return problems
+
+
+def _settings_problems(settings, frames):
+    """Labels that do not follow the run's edges, and metrics from another run."""
+    problems = []
+    groups = settings.eval_groups
+    if 'player_profile' in frames:
+        profile = frames['player_profile']
+        expected = user_tiers(profile['library_owned_games'], profile['library_played_games'], *settings.tier_edges)
+        problems += [f'player_profile: {p}' for p in _count(
+            profile['user_tier'].to_numpy() != expected, f'user_tier does not follow user tier edges {settings.tier_edges}')]
+        problems += [f'player_profile: {p}' for p in _count(
+            profile['eval_group'].notna() & ~profile['eval_group'].isin(groups),
+            f'eval_group is not one of {list(groups)} (from run_settings)')]
+    if 'games' in frames:
+        games = frames['games']
+        expected = popularity_bands(games['train_players'], *settings.popularity_band_edges)
+        problems += [f'games: {p}' for p in _count(
+            games['popularity_band'].to_numpy() != expected,
+            f'popularity_band does not follow popularity band edges {settings.popularity_band_edges}')]
+    if 'metrics' in frames:
+        metrics = frames['metrics']
+        problems += [f'metrics: {p}' for p in _count(
+            ~metrics['eval_group'].isin([ALL_PLAYERS, *groups]),
+            f'eval_group is not one of {[ALL_PLAYERS, *groups]} (from run_settings)')]
+        problems += [f'metrics: {p}' for p in _count(
+            metrics['run_id'] != settings.run_id, f'run_id is not the run in run_settings ({settings.run_id})')]
     return problems
 
 

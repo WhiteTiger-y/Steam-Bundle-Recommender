@@ -2,8 +2,8 @@
 
 The web app (`app/`) reads exported Parquet tables only. It never runs Spark or
 opens a cleaning run folder. This page describes those tables for whoever
-writes them: the Dec 6 export job from the frozen run, and the models that
-produce recommendations, bundles and metrics.
+writes them: the export job (`app/export.py`, see [Exporting a run](#exporting-a-run))
+and the models that produce recommendations, bundles and metrics.
 
 The code version of this page is `app/contract.py`. That file decides what
 passes, and `tests/test_app_contract.py` checks that every table and column is
@@ -31,6 +31,51 @@ Check a folder before handing it over:
 ```sh
 python -m app.contract data/app_export
 ```
+
+## Exporting a run
+
+`app/export.py` turns one finished pipeline run into the app's tables. It needs
+only pandas and pyarrow, with no Spark or Java, so anyone with a copy of the
+run folder can run it.
+
+1. Copy the finished run folder (`<output_dir>/<run_id>/`, by default under
+   `data/raw/cleaned_data/`) to your machine. It must hold `reports/`, `games/`
+   and `features/` (cleaning steps 1-3). `evaluation/` is optional: the
+   harness results there fill `metrics`.
+2. From the repository root:
+
+   ```sh
+   python -m app.export path/to/<run_id> --out data/app_export
+   ```
+
+   Options: `--players-per-tier N` (default 200) or `--all-players`, `--seed`
+   (the same seed picks the same demo players), `--overwrite` to replace an
+   earlier export. `python -m app.export --help` lists them.
+3. Start the app on the export:
+
+   ```sh
+   STEAM_APP_DATA_DIR=data/app_export streamlit run app/Home.py            # bash
+   $env:STEAM_APP_DATA_DIR = "data/app_export"; streamlit run app/Home.py  # PowerShell
+   ```
+
+What the export does:
+
+- It reads `games/game_groups`, `features/game_popularity`,
+  `features/user_tiers`, `features/game_interactions_full`,
+  `features/preference_signals`, `features/user_genre_scores`,
+  `reports/03_user_cleaning.json` (the run's settings) and `evaluation/*.json`.
+  It never reads `heldout_targets` or review text.
+- It keeps up to N random players per tier (by `library_user_tier`) in every
+  player table, so the library, profile and genre tables cover the same
+  players.
+- It hashes usernames with the fixed salt (see below).
+- `recommendations` and `bundles` are written empty until the models produce
+  them. `metrics` is empty when the run has no harness results. Results that
+  the harness marks as not reportable are skipped.
+- It validates all eight tables in memory and writes nothing if one fails.
+  It refuses an output folder that holds anything other than app tables.
+
+`data/` is gitignored; do not commit an export.
 
 ## Player IDs
 
@@ -67,17 +112,19 @@ unplayed count. Key: `user_id`.
 | `library_played_games` | int64 | no | Owned games with playtime above zero |
 | `library_unplayed_games` | int64 | no | Owned games with zero playtime (unknown playtime is not counted) |
 | `backlog_share` | float64 | yes | `library_unplayed_games / library_owned_games`; null when nothing is owned |
-| `eval_group` | string | yes | `3-9`, `10-19`, `20+` training games; null when not in the split |
+| `eval_group` | string | yes | Training games of a split player, named from `run_settings` (by default `3-9`, `10-19`, `20+`); null when not in the split |
 
 Rules: played plus unplayed is at most owned. `no_games` is exactly an empty
 library. `unplayed_library` is exactly a library with nothing played.
+`user_tier` follows the tier edges in `run_settings`, and `eval_group` is one
+of the groups those settings name.
 
 ### `player_library`: one row per (player, owned game)
 
 Source: `features/game_interactions_full`, with `preference_label` joined
 from `features/preference_signals`. Key: (`user_id`, `item_id`). The export
-may limit this table to the players shown in the demo. Its counts must then
-match `player_profile` for those players.
+limits every player table to the same demo players (see `demo_players_per_tier`
+in `run_settings`). Counts must match `player_profile` for every player.
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
@@ -103,8 +150,8 @@ genre, so `played_games` can be 0.
 
 ### `games`: one row per game group
 
-Source: `games/game_groups`, plus training popularity as counted by
-`evaluation/harness.py`. Key: `item_id`.
+Source: `games/game_groups`, plus `features/game_popularity` (training
+players, popularity band, anchor flag). Key: `item_id`.
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
@@ -116,7 +163,14 @@ Source: `games/game_groups`, plus training popularity as counted by
 | `can_price` | bool | no | `list_price` is known |
 | `is_free` | bool | yes | Store flag; null for games without store metadata |
 | `can_recommend` | bool | no | A game, in the snapshot window, with a name |
-| `train_players` | int64 | no | Players with playtime in training data. The app's "little-known" label uses the harness threshold (`little_known_max_players`, 100) |
+| `can_bundle` | bool | no | `can_recommend` and `can_price`: may go into a budgeted bundle |
+| `train_players` | int64 | no | Players with playtime in training data, as `evaluation/harness.py` counts them |
+| `popularity_band` | string | no | `popular`, `mid`, `niche` from `train_players` and the band edges in `run_settings`; `niche` is "little-known" |
+| `can_anchor` | bool | no | Popular, `can_bundle` and priced above 0: a bundle's well-known game |
+
+Rules: `can_bundle` is exactly `can_recommend` and `can_price`. `can_anchor` is
+exactly popular, `can_bundle` and `list_price` above 0. `popularity_band`
+follows the band edges in `run_settings`.
 
 ### `recommendations`: top-K list per (player, model)
 
@@ -151,8 +205,8 @@ Source: the bundle builder. Key: (`user_id`, `model`, `bundle_rank`).
 | `budget_high` | float64 | no | High end; at least `budget_low` |
 | `reasons` | list<string> | no | One reason per game, in `item_ids` order |
 
-Rules: every game is recommendable, has a known price, and is not owned by the
-player. `list_total` matches the sum of prices to the cent.
+Rules: every game has `can_bundle` (recommendable with a known price) and is
+not owned by the player. `list_total` matches the sum of prices to the cent.
 
 ### `metrics`: evaluation results
 
@@ -165,15 +219,47 @@ Source: `evaluation/harness.py` results, one row per measurement. Key:
 | `model` | string | no | Model name |
 | `params` | string | no | Model parameters as a JSON object (`{}` when none) |
 | `split` | string | no | `validation` or `test` |
-| `answer_set` | string | no | `all`, `recommendable`, `strong` |
-| `eval_group` | string | no | The harness's `players` value: `all players`, `3-9`, `10-19`, `20+` |
+| `answer_set` | string | no | `all`, `recommendable`, `bundle`, `strong`, `less_popular` (the harness's answer sets) |
+| `eval_group` | string | no | The harness's `players` value: `all players` or a group named from `run_settings` |
 | `answers` | int64 | no | Hidden games in this answer set and group |
 | `k` | int64 | no | List length the metric uses |
 | `hit_rate` | float64 | yes | The harness's `hit@K` (equal to recall@K with one hidden game per player); null when `answers` is 0 |
 | `ndcg` | float64 | yes | `ndcg@K`; null when `answers` is 0; never above `hit_rate` |
 | `catalog_coverage` | float64 | yes | From `beyond_accuracy`; per (model, split, k), repeated across groups and answer sets |
-| `little_known_share` | float64 | yes | From `beyond_accuracy`; as above |
+| `popular_share` | float64 | yes | From `beyond_accuracy`: share of recommended games in the `popular` band; as above |
+| `mid_share` | float64 | yes | Share in the `mid` band; as above |
+| `little_known_share` | float64 | yes | Share in the `niche` band; as above |
 | `novelty_bits` | float64 | yes | From `beyond_accuracy`; as above |
+
+Rules: the three band shares are all null or add up to 1. `run_id` is the run
+in `run_settings`.
+
+### `run_settings`: the run the tables come from
+
+Source: `reports/03_user_cleaning.json` (the settings the run was computed
+with), written by the export. Exactly one row; key: `run_id`. The app takes
+its tier descriptions, evaluation-group names and band edges from here, never
+from `config/`, so labels always match the exported run.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `run_id` | string | no | Cleaning run ID (the run folder name); `mock-run` for mock data |
+| `mode` | string | no | `sample` or `full` pipeline run; `mock` for mock data. The app warns on `sample` |
+| `user_tier_low` | int64 | no | `user_tier_edges[0]`: `cold` below this many played games |
+| `user_tier_high` | int64 | no | `user_tier_edges[1]`: `warm` from this many played games |
+| `min_split_played_games` | int64 | no | Played games a player needs to be in the split; the first group starts at this minus 2 |
+| `eval_group_low` | int64 | no | `eval_group_edges[0]` |
+| `eval_group_high` | int64 | no | `eval_group_edges[1]` |
+| `popularity_band_low` | int64 | no | `popularity_band_edges[0]`: `niche` below this many training players |
+| `popularity_band_high` | int64 | no | `popularity_band_edges[1]`: `popular` from this many |
+| `demo_players_per_tier` | int64 | yes | Players exported per tier; null when every player was exported |
+| `exported_at` | string | no | UTC time of the export, e.g. `2026-12-06T12:00:00Z` |
+
+Rules: each low edge is below its high edge. `eval_group_low` is above
+`min_split_played_games - 2`, as in the pipeline. Groups are named
+`<min_split_played_games - 2>-<eval_group_low - 1>`,
+`<eval_group_low>-<eval_group_high - 1>` and `<eval_group_high>+`
+(`app.contract.eval_group_labels`).
 
 ## Checks across tables
 
@@ -181,22 +267,25 @@ When the tables are checked together (`validate_folder`):
 
 - every `user_id` is in `player_profile`;
 - every `item_id`, including those inside `item_ids`, is in `games`;
-- recommended and bundled games can be recommended, and bundled games have a
-  known price;
+- recommended games can be recommended, and bundled games have `can_bundle`
+  and a known price;
 - no recommended or bundled game is in the player's `player_library`;
-- `player_library` counts match `player_profile` for every player it covers.
+- `player_library` counts match `player_profile` for every player it covers;
+- tiers, evaluation groups and popularity bands follow `run_settings`, and
+  `metrics` comes from the run in `run_settings`.
 
 ## Mock data
 
-`python app/make_mock_data.py` writes all seven tables into `app/mock_data/`
+`python app/make_mock_data.py` writes all eight tables into `app/mock_data/`
 from a fixed seed: 200 made-up players and 300 made-up games, with three
-models (`popularity`, `genre_popularity`, `hybrid`). The files are committed so
+models (`popularity`, `genre_popularity`, `hybrid`). Its `run_settings` has
+mode `mock` and popularity band edges 5 and 25 (scaled to 200 players). The files are committed so
 the app runs right after a clone. A test fails if they no longer match the
 generator; rerun the script after changing it.
 
 ## Open items
 
 - `reason_type` values are placeholders until Track B agrees on them.
-- Allowed `eval_group` values and the genre-score range follow the defaults in
-  `config/local.example.json`. If the frozen run changes `eval_group_edges` or
-  `genre_score_clip`, update `app/contract.py`.
+- The genre-score range follows the default `genre_score_clip` in
+  `config/local.example.json`. The export refuses a run with another clip
+  until `GENRE_SCORE_RANGE` in `app/contract.py` is updated.

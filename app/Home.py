@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from app.contract import TABLES, validate_folder  # noqa: E402
+from app.contract import TABLES, read_table, run_settings, validate_folder  # noqa: E402
 from app.settings import DATA_DIR_ENV, data_dir, using_mock_data  # noqa: E402
 
 st.set_page_config(page_title='Steam Bundle Recommender', layout='wide')
@@ -49,5 +49,11 @@ if any(problems.values()):
             st.write(f'- {problem}')
 else:
     st.success(f'All {len(TABLES)} tables pass the data contract: ' + ', '.join(f'`{n}`' for n in TABLES))
+    run = run_settings(read_table(folder, 'run_settings'))
+    sample = ('every player' if run.demo_players_per_tier is None
+              else f'a demo sample of up to {run.demo_players_per_tier} players per tier')
+    st.write(f'Run `{run.run_id}` ({run.mode} mode), exported {run.exported_at}, with {sample}.')
+    if run.mode == 'sample':
+        st.warning('This export comes from a **sample** pipeline run: it does not cover the full dataset.')
 
 st.caption('Use the pages in the sidebar to look up a player.')

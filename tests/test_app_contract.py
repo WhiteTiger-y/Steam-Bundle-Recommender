@@ -103,6 +103,18 @@ BROKEN = {
     'bundle of two': ('bundles', set_value('item_ids', 0, ['900000', '900010']), 'without 3-5 items'),
     'ndcg above hit rate': ('metrics', lambda f: f.assign(ndcg=f['hit_rate'] + 0.01), 'ndcg is above hit_rate'),
     'params not JSON': ('metrics', set_value('params', 0, 'rank=32'), 'not a JSON object'),
+    'can_bundle mismatch': ('games', lambda f: f.assign(can_bundle=~f['can_bundle']), 'can_bundle is not'),
+    'can_anchor mismatch': ('games', lambda f: f.assign(can_anchor=True), 'can_anchor is not'),
+    'unknown popularity band': ('games', set_value('popularity_band', 0, 'viral'), 'not in'),
+    'eval group not a group': ('player_profile', lambda f: set_value(
+        'eval_group', int(f['eval_group'].notna().to_numpy().argmax()), 'some')(f), 'do not match'),
+    'band shares do not add up': ('metrics', lambda f: f.assign(popular_share=0.0), 'do not add up to 1'),
+    'band shares partly null': ('metrics', set_value('mid_share', 0, None), 'all known or all null'),
+    'reversed tier edges': ('run_settings', lambda f: f.assign(user_tier_low=30), 'user_tier_low is not below'),
+    'eval edges below the split minimum': ('run_settings', lambda f: f.assign(eval_group_low=3), 'smallest training'),
+    'two settings rows': ('run_settings', lambda f: pd.concat([f, f.assign(run_id='other')]), 'expected one row'),
+    'bad export time': ('run_settings', set_value('exported_at', 0, 'yesterday'), 'do not match'),
+    'unknown run mode': ('run_settings', set_value('mode', 0, 'test'), 'not in'),
 }
 
 
@@ -129,6 +141,20 @@ def wrong_list_total(frames):
     return frames
 
 
+def settings_with(**values):
+    return lambda f: {**f, 'run_settings': f['run_settings'].assign(**values)}
+
+
+def unbundleable_bundle_game(frames):
+    games = frames['games']
+    row = games.index[games['item_id'] == frames['bundles']['item_ids'].iat[0][0]][0]
+    for column, value in [('list_price', None), ('can_price', False), ('can_bundle', False), ('can_anchor', False)]:
+        games[column] = games[column].astype(object)
+        games.at[row, column] = value
+    games['list_price'] = games['list_price'].astype('float64')
+    return frames
+
+
 CROSS = {
     'owned game recommended': (recommend_owned_game, 'already owns'),
     'unknown game': (lambda f: {**f, 'recommendations': set_value('item_id', 0, '1')(f['recommendations'])},
@@ -138,6 +164,12 @@ CROSS = {
     'bundle total': (wrong_list_total, 'sum of the games'),
     'library and profile disagree': (lambda f: {**f, 'player_library': f['player_library'].iloc[1:]},
                                      'differ from player_profile'),
+    'tiers not from the edges': (settings_with(user_tier_low=2, user_tier_high=3), 'user_tier does not follow'),
+    'eval groups not from the edges': (settings_with(eval_group_low=8), 'eval_group is not one of'),
+    'bands not from the edges': (settings_with(popularity_band_high=1000), 'popularity_band does not follow'),
+    'metrics of another run': (lambda f: {**f, 'metrics': f['metrics'].assign(run_id='other-run')},
+                               'run_id is not the run'),
+    'bundle game cannot be bundled': (unbundleable_bundle_game, 'cannot be bundled'),
 }
 
 

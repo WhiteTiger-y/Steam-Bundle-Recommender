@@ -1,7 +1,7 @@
 """Write deterministic mock Parquet files for every contract table.
 
-The app runs on these until the frozen run's export exists (Dec 6). Players,
-games and numbers are made up; the same seed always gives the same files, and
+The app runs on these until it is pointed at an export of a real run
+(``app/export.py``). Players, games and numbers are made up; the same seed always gives the same files, and
 every file passes ``app/contract.py``, cross-table checks included.
 
     python app/make_mock_data.py                 # writes app/mock_data/
@@ -23,8 +23,8 @@ import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
 
-from app.contract import (EVAL_GROUPS, TABLES, ContractError, anonymize_user_id, arrow_schema,  # noqa: E402
-                          table_path, validate_folder)
+from app.contract import (ALL_PLAYERS, TABLES, ContractError, anonymize_user_id, arrow_schema,  # noqa: E402
+                          eval_group_labels, popularity_bands, table_path, validate_folder)
 from app.settings import DEFAULT_USER_ID_SALT, MOCK_DATA_DIR  # noqa: E402
 
 SEED = 42
@@ -36,6 +36,7 @@ BUNDLE_MODEL = 'hybrid'
 BUDGETS = ((0.0, 20.0), (20.0, 40.0), (40.0, 80.0))
 METRIC_KS = (10, 20, 50)
 RUN_ID = 'mock-run'
+EXPORTED_AT = '2026-12-04T00:00:00Z'  # fixed, so the files are reproducible
 
 # Mirrors of config/local.example.json defaults
 TIER_EDGES = (5, 20)
@@ -44,7 +45,8 @@ MIN_SPLIT_PLAYED = 5
 GENRE_SHRINKAGE = 10.0
 GENRE_CLIP = (-1.0, 1.5)
 NON_TASTE = {'Early Access', 'Free to Play', 'Massively Multiplayer'}
-LITTLE_KNOWN_MAX_PLAYERS = 5   # the harness uses 100 over ~70K players; scaled to 200 mock players
+BAND_EDGES = (5, 25)  # popularity_band_edges: the pipeline uses [100, 1000] over ~70K players; scaled to 200
+EVAL_GROUPS = eval_group_labels(MIN_SPLIT_PLAYED, *EVAL_EDGES)
 
 GENRES = ['Action', 'Adventure', 'Casual', 'Indie', 'RPG', 'Racing', 'Simulation', 'Sports', 'Strategy']
 GENRE_WEIGHTS = [0.22, 0.14, 0.10, 0.22, 0.10, 0.04, 0.08, 0.04, 0.06]
@@ -134,8 +136,7 @@ def make_profile(user_ids, library):
     train_played = played - 2
     profile['eval_group'] = np.select(
         [played < MIN_SPLIT_PLAYED, train_played < EVAL_EDGES[0], train_played < EVAL_EDGES[1]],
-        [None, f'{MIN_SPLIT_PLAYED - 2}-{EVAL_EDGES[0] - 1}', f'{EVAL_EDGES[0]}-{EVAL_EDGES[1] - 1}'],
-        f'{EVAL_EDGES[1]}+')
+        [None, EVAL_GROUPS[0], EVAL_GROUPS[1]], EVAL_GROUPS[2])
     return profile[TABLES['player_profile'].column_names]
 
 
@@ -198,7 +199,7 @@ def make_recommendations(rng, profile, library, games, genres):
             score = 0.5 * affinity + 0.3 * r.train_players / max_players + 0.2 * rng.random()
             top = max(r.genres_clean, key=lambda g: taste[g] if taste is not None and g in taste.index else -9,
                       default='')
-            if r.train_players <= LITTLE_KNOWN_MAX_PLAYERS and affinity > 0:
+            if r.popularity_band == 'niche' and affinity > 0:
                 reason = ('hidden_gem', f'A little-known {top} game that fits your taste.')
             elif affinity > 0.3:
                 reason = ('genre_match', f'You play more {top} games than most players.')
@@ -247,20 +248,23 @@ def make_bundles(rng, recs, games):
 def make_metrics(rng, profile):
     groups = profile['eval_group'].value_counts()
     evaluated = int(groups.sum())
-    sizes = {'all players': evaluated, **{g: int(groups.get(g, 0)) for g in EVAL_GROUPS}}
+    sizes = {ALL_PLAYERS: evaluated, **{g: int(groups.get(g, 0)) for g in EVAL_GROUPS}}
     base = {'popularity': 0.08, 'genre_popularity': 0.10, 'hybrid': 0.14}
     params = {'popularity': {}, 'genre_popularity': {'fallback': 'popularity'},
               'hybrid': {'rank': 32, 'reg': 0.1, 'alpha': 20, 'content_weight': 0.5}}
-    group_factor = {'all players': 1.0, '3-9': 0.8, '10-19': 1.0, '20+': 1.2}
-    set_factor = {'all': (1.0, 1.0), 'recommendable': (1.1, 0.9), 'strong': (0.9, 0.55)}
+    group_factor = {ALL_PLAYERS: 1.0, EVAL_GROUPS[0]: 0.8, EVAL_GROUPS[1]: 1.0, EVAL_GROUPS[2]: 1.2}
+    set_factor = {'all': (1.0, 1.0), 'recommendable': (1.1, 0.9), 'bundle': (1.05, 0.85), 'strong': (0.9, 0.55),
+                  'less_popular': (0.4, 0.17)}
     beyond = {'popularity': (0.02, 0.0, 2.5), 'genre_popularity': (0.05, 0.03, 3.2), 'hybrid': (0.20, 0.25, 5.0)}
     rows = []
     for model in MODELS:
         for k in METRIC_KS:
             coverage, little, novelty = beyond[model]
             scale = (k / 10) ** 0.6
+            little = round(little * (1 + 0.1 * rng.random()), 4)
+            mid = round(min(1.0 - little, (0.15 + coverage) * (1 + 0.1 * rng.random())), 4)
             extra = {'catalog_coverage': round(min(1.0, coverage * scale * (1 + 0.1 * rng.random())), 4),
-                     'little_known_share': round(little * (1 + 0.1 * rng.random()), 4),
+                     'popular_share': round(1.0 - little - mid, 4), 'mid_share': mid, 'little_known_share': little,
                      'novelty_bits': round(novelty + 0.3 * rng.random(), 4)}
             for answer_set, (hit_factor, size_factor) in set_factor.items():
                 for group, size in sizes.items():
@@ -277,6 +281,14 @@ def make_metrics(rng, profile):
     return metrics[TABLES['metrics'].column_names]
 
 
+def make_run_settings():
+    return pd.DataFrame([{
+        'run_id': RUN_ID, 'mode': 'mock', 'user_tier_low': TIER_EDGES[0], 'user_tier_high': TIER_EDGES[1],
+        'min_split_played_games': MIN_SPLIT_PLAYED, 'eval_group_low': EVAL_EDGES[0], 'eval_group_high': EVAL_EDGES[1],
+        'popularity_band_low': BAND_EDGES[0], 'popularity_band_high': BAND_EDGES[1],
+        'demo_players_per_tier': None, 'exported_at': EXPORTED_AT}]).astype({'demo_players_per_tier': 'Int64'})
+
+
 def make_tables(seed=SEED) -> dict:
     """Every contract table as a pandas frame; the same seed gives the same frames."""
     rng = np.random.default_rng(seed)
@@ -284,6 +296,10 @@ def make_tables(seed=SEED) -> dict:
     user_ids, library = make_library(rng, games, popularity)
     played = library[(library['play_status'] == 'played') & library['preference_label'].notna()]
     games['train_players'] = games['item_id'].map(played['item_id'].value_counts()).fillna(0).astype('int64')
+    games['can_bundle'] = games['can_recommend'] & games['can_price']
+    games['popularity_band'] = popularity_bands(games['train_players'], *BAND_EDGES)
+    games['can_anchor'] = ((games['popularity_band'] == 'popular') & games['can_bundle']
+                           & (games['list_price'].fillna(0) > 0))
     games = games[TABLES['games'].column_names]
     profile = make_profile(user_ids, library)
     genres = make_genres(library, games)
@@ -296,6 +312,7 @@ def make_tables(seed=SEED) -> dict:
         'recommendations': recs,
         'bundles': make_bundles(rng, recs, games),
         'metrics': make_metrics(rng, profile),
+        'run_settings': make_run_settings(),
     }
 
 
