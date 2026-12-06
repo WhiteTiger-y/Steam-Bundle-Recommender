@@ -1,14 +1,17 @@
 # Steam Bundle Recommender
 
 A bundle recommender for Steam players, built on the UCSD Steam data with
-PySpark. The repository has three parts:
+PySpark. The pipeline runs top to bottom through these folders:
 
 1. **Cleaning pipeline** (`cleaning/`): three notebooks run in order. Game
    cleaning and user cleaning are separate steps.
 2. **Evaluation harness** (`evaluation/`): one way to score every recommender
    on the frozen split, with popularity baselines.
-3. **Exploratory analysis** (`notebooks/`): what is in each file and how the
+3. **Models** (`models/`): ALS (Track B).
+4. **Exploratory analysis** (`notebooks/`): what is in each file and how the
    files relate.
+
+`models/` holds a README with its planned files until the code lands.
 
 ## Contents
 
@@ -23,6 +26,8 @@ cleaning/
 evaluation/
 ├── harness.py                metrics, answer sets, popularity recommenders
 └── 01_popularity_baselines.ipynb
+models/                       ALS (Track B)
+extra_data/                   optional 2026 libraries for the same players (separate data set)
 notebooks/
 ├── eda/                      one notebook per raw data file
 └── relations_of_data/        how the files relate (one row per game)
@@ -30,6 +35,19 @@ config/local.example.json     every setting; copy to config/local.json to overri
 tests/                        pytest, one file per step
 tools/                        build notebooks from their .py sources; execute them
 docs/                         design notes and plans (Word)
+└── presentation/             slides, report and their charts
+```
+
+Data stays out of Git, under `data/`:
+
+```
+data/
+├── raw/                      raw_dir: the original .json.gz files, never edited
+│   └── cleaned_data/<run>/   one folder per pipeline run (output_dir by default)
+│       ├── staging/ canonical/ games/ features/   cleaning outputs
+│       ├── evaluation/       harness results
+│       └── models/           model factors and top-K lists
+└── cache/                    EDA caches
 ```
 
 ## Running the pipeline
