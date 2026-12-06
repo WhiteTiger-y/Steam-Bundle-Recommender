@@ -18,6 +18,9 @@ def profile():
     return contract.read_table(settings.MOCK_DATA_DIR, 'player_profile')
 
 
+EDGES = (5, 20)  # user tier edges of the mock data (its run_settings)
+
+
 def first_of_tier(profile, tier):
     return profile[profile['user_tier'] == tier].iloc[0]
 
@@ -74,7 +77,7 @@ def test_random_player_edge_cases():
 # --- tier descriptions ---------------------------------------------------------
 
 def test_tier_descriptions_cover_every_tier():
-    assert set(tier_descriptions()) == set(contract.USER_TIERS)
+    assert set(tier_descriptions(EDGES)) == set(contract.USER_TIERS)
 
 
 def test_tier_descriptions_follow_the_edges():
@@ -88,26 +91,9 @@ def test_tier_descriptions_follow_the_edges():
     assert s['tier_description'] == d['warm']
 
 
-def test_user_tier_edges_come_from_the_config():
-    import json
-    example = json.loads((settings.ROOT / 'config' / 'local.example.json').read_text(encoding='utf-8'))
-    assert settings.user_tier_edges(example) == tuple(example['user_tier_edges'])
-    assert settings.user_tier_edges() == tuple(settings.pipeline_config()['user_tier_edges'])
-
-
-def test_local_config_overrides_the_example(tmp_path):
-    (tmp_path / 'config').mkdir()
-    (tmp_path / 'config' / 'local.example.json').write_text('{"user_tier_edges": [5, 20], "mode": "sample"}')
-    assert settings.user_tier_edges(settings.pipeline_config(tmp_path)) == (5, 20)
-    (tmp_path / 'config' / 'local.json').write_text('{"user_tier_edges": [4, 15]}')
-    config = settings.pipeline_config(tmp_path)
-    assert settings.user_tier_edges(config) == (4, 15) and config['mode'] == 'sample'
-
-
-@pytest.mark.parametrize('bad', [None, [5], [20, 5], [5, 5], [0, 5], [5.0, 20], [5, 20, 30], '5,20'])
-def test_bad_user_tier_edges_are_rejected(bad):
-    with pytest.raises(ValueError, match='user_tier_edges'):
-        settings.user_tier_edges({} if bad is None else {'user_tier_edges': bad})
+def test_tier_edges_come_from_the_exported_run_settings():
+    run = contract.run_settings(contract.read_table(settings.MOCK_DATA_DIR, 'run_settings'))
+    assert run.tier_edges == (5, 20) and run.eval_groups == ('3-9', '10-19', '20+')
 
 
 # --- one player ----------------------------------------------------------------
@@ -121,8 +107,8 @@ def test_find_player(profile):
 
 def test_summary_of_a_played_library(profile):
     row = first_of_tier(profile, 'warm')
-    s = player_summary(row)
-    assert s['tier'] == 'warm' and s['tier_description'] == tier_descriptions()['warm']
+    s = player_summary(row, EDGES)
+    assert s['tier'] == 'warm' and s['tier_description'] == tier_descriptions(EDGES)['warm']
     assert s['owned_games'] == row['library_owned_games']
     assert s['unknown_games'] == s['owned_games'] - s['played_games'] - s['unplayed_games'] >= 0
     assert s['backlog_share'] == pytest.approx(row['backlog_share'])
@@ -131,21 +117,21 @@ def test_summary_of_a_played_library(profile):
 
 
 def test_summary_of_no_games(profile):
-    s = player_summary(first_of_tier(profile, 'no_games'))
+    s = player_summary(first_of_tier(profile, 'no_games'), EDGES)
     assert s['owned_games'] == s['played_games'] == s['unplayed_games'] == 0
     assert s['backlog_share'] is None
     assert 'owns no games' in s['note']
 
 
 def test_summary_of_an_unplayed_library(profile):
-    s = player_summary(first_of_tier(profile, 'unplayed_library'))
+    s = player_summary(first_of_tier(profile, 'unplayed_library'), EDGES)
     assert s['owned_games'] > 0 and s['played_games'] == 0
     assert 'played none' in s['note']
 
 
 def test_summary_without_eval_group(profile):
     row = profile[profile['eval_group'].isna()].iloc[0]
-    assert player_summary(row)['eval_group'] is None
+    assert player_summary(row, EDGES)['eval_group'] is None
 
 
 # --- the page ------------------------------------------------------------------

@@ -12,8 +12,8 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from app.contract import EVAL_GROUPS, USER_TIERS  # noqa: E402
-from app.data import choose_player, chosen_player, load_or_stop  # noqa: E402
+from app.contract import USER_TIERS  # noqa: E402
+from app.data import choose_player, chosen_player, load_or_stop, run_settings_or_stop  # noqa: E402
 from app.players import filter_players, find_player, player_summary, random_player, tier_counts  # noqa: E402
 
 MAX_OPTIONS = 1000  # the select box lists at most this many matching players
@@ -23,7 +23,11 @@ st.title('Player lookup')
 st.caption('Players are shown by anonymized ID only.')
 
 profile = load_or_stop('player_profile')
+run = run_settings_or_stop()
 counts = tier_counts(profile)
+if run.demo_players_per_tier is not None:
+    st.caption(f'This export holds a demo sample of up to {run.demo_players_per_tier} players per tier, '
+               'so tier counts describe the sample, not every player.')
 
 left, right = st.columns([2, 1])
 tiers = left.multiselect('Tier', USER_TIERS, key='lookup_tiers', placeholder='All tiers',
@@ -57,7 +61,7 @@ if row is None:
         st.info('Pick a player above, or press **Random player**.')
     st.stop()
 
-summary = player_summary(row)
+summary = player_summary(row, run.tier_edges)
 st.subheader(f'Player `{summary["user_id"]}`')
 if current not in ids:
     st.caption('This player does not match the current filter.')
@@ -71,7 +75,7 @@ share = summary['backlog_share']
 cols[4].metric('Backlog share', '–' if share is None else f'{share:.0%}',
                help='Unplayed games as a share of owned games.')
 cols[5].metric('Evaluation group', summary['eval_group'] or '–',
-               help='Training games in the evaluation split: ' + ', '.join(EVAL_GROUPS) + '.')
+               help='Training games in the evaluation split: ' + ', '.join(run.eval_groups) + '.')
 
 st.caption(summary['tier_description'])
 if summary['eval_group'] is None:

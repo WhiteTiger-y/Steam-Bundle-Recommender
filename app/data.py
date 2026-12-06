@@ -11,7 +11,7 @@ sees the same one: the Player lookup page sets it, other pages read it with
 import pandas as pd
 import streamlit as st
 
-from app.contract import ContractError, read_table
+from app.contract import ContractError, RunSettings, read_table, run_settings
 from app.settings import data_dir
 
 PLAYER_KEY = 'player_id'
@@ -38,6 +38,11 @@ def load_or_stop(name: str) -> pd.DataFrame:
         for problem in error.problems:
             st.write(f'- {problem}')
     st.stop()
+
+
+def run_settings_or_stop() -> RunSettings:
+    """The run's settings (table run_settings): edges for tier, evaluation-group and band labels."""
+    return run_settings(load_or_stop('run_settings'))
 
 
 def chosen_player() -> str | None:

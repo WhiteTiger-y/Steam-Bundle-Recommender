@@ -7,12 +7,11 @@ import random
 import pandas as pd
 
 from app.contract import USER_TIERS
-from app.settings import user_tier_edges
 
 
-def tier_descriptions(edges: tuple[int, int] | None = None) -> dict:
-    """One sentence per tier; cold/medium/warm follow user_tier_edges (from settings when not given)."""
-    low, high = user_tier_edges() if edges is None else edges
+def tier_descriptions(edges: tuple[int, int]) -> dict:
+    """One sentence per tier; cold/medium/warm follow the run's user tier edges (RunSettings.tier_edges)."""
+    low, high = edges
     return {
         'no_games': 'Owns no games.',
         'unplayed_library': 'Owns games but has played none of them.',
@@ -51,8 +50,8 @@ def find_player(profile: pd.DataFrame, user_id: str | None) -> pd.Series | None:
     return rows.iloc[0] if len(rows) else None
 
 
-def player_summary(row: pd.Series, edges: tuple[int, int] | None = None) -> dict:
-    """What the lookup page shows for one player_profile row (``edges``: user_tier_edges, from settings by default).
+def player_summary(row: pd.Series, edges: tuple[int, int]) -> dict:
+    """What the lookup page shows for one player_profile row (``edges``: the run's user tier edges).
 
     ``unknown_games`` are owned games whose playtime is unknown (neither played
     nor unplayed). ``backlog_share`` and ``eval_group`` are None when null.
