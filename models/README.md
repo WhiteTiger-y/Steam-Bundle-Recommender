@@ -12,6 +12,7 @@ lists to `evaluation/harness.py`, the same way the popularity baselines do.
 | `02_als_cold_start.py` / `.ipynb` | cold-player test: stand-in players left out of training, folded in with 1, 3, 5, 10 or all known games, scored next to popularity |
 | `04_blend.py` / `.ipynb` | blend of ALS and popularity per player, ALS weight = played games / (played games + K); K grid on all players and on cold stand-ins; saves the chosen blend to `<run>/models/blend/` |
 | `05_recommendations.py` / `.ipynb` | top-20 lists for every player (cold and empty libraries too) from the five chosen models, skipping every owned game, with `reason_type` and `because_item_id` (`reasons.py`); writes `<run>/models/recommendations/` and `<run>/models/chosen_models.json` for `python -m app.export` |
+| `06_final_test.py` / `.ipynb` | the five chosen models scored once on the locked test games (set `RUN_TEST = True`); test vs validation table and chart in `<run>/models/final_test/`, results in `<run>/evaluation/*__test.json` |
 | `reasons.py` | reason labels and the "because you played" game for each pick |
 | `recommend_steam_id.py` | live demo: fetch one public Steam library, fold it into the saved ALS, print top picks and a 1 popular + 2 lesser-known bundle idea (`python models/recommend_steam_id.py <steam id or profile name>`, needs `STEAM_API_KEY`) |
 | `03_gem_boost.py` / `.ipynb` | gem boost: ALS scores x `1 + strength x k / (players + k)`, a lift that fades as a game gets players; strengths scored by the harness, trade-off chart, optional boosted bundle candidates |
