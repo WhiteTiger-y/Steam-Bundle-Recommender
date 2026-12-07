@@ -40,8 +40,10 @@ run folder can run it.
 
 1. Copy the finished run folder (`<output_dir>/<run_id>/`, by default under
    `data/raw/cleaned_data/`) to your machine. It must hold `reports/`, `games/`
-   and `features/` (cleaning steps 1-3). `evaluation/` is optional: the
-   harness results there fill `metrics`.
+   and `features/` (cleaning steps 1-3). `models/` and `evaluation/` are
+   optional: Track B's `models/chosen_models.json` and
+   `models/recommendations/` fill `models` and `recommendations`, and the
+   harness results in `evaluation/` fill `metrics`.
 2. From the repository root:
 
    ```sh
@@ -63,16 +65,29 @@ What the export does:
 - It reads `games/game_groups`, `features/game_popularity`,
   `features/user_tiers`, `features/game_interactions_full`,
   `features/preference_signals`, `features/user_genre_scores`,
-  `reports/03_user_cleaning.json` (the run's settings) and `evaluation/*.json`.
-  It never reads `heldout_targets` or review text.
+  `reports/03_user_cleaning.json` (the run's settings), and when present
+  `models/chosen_models.json`, `models/recommendations/` and
+  `evaluation/<model>__<split>.json`. It never reads `heldout_targets` or
+  review text.
 - It keeps up to N random players per tier (by `library_user_tier`) in every
   player table, so the library, profile and genre tables cover the same
   players.
 - It hashes usernames with the fixed salt (see below).
-- `recommendations` and `bundles` are written empty until the models produce
-  them. `metrics` is empty when the run has no harness results. Results that
-  the harness marks as not reportable are skipped.
-- It validates all eight tables in memory and writes nothing if one fails.
+- `models` lists the models in `chosen_models.json`, in its order, with their
+  labels; the one marked `default` (the blend) is the default.
+- `recommendations` keeps those models' lists for the demo players, top 20
+  each, and adds `reason_text` (see the table below). A `because_item_id` that
+  the player does not own, that has no name, or that belongs to another
+  reason is set to null, with a note. A list that recommends an owned game
+  fails the export.
+- `metrics` holds the harness results of those models, validation and test.
+  Results that the harness marks as not reportable are skipped.
+- A run without `chosen_models.json` gets empty `models` and
+  `recommendations`, and `metrics` from every result in `evaluation/`; a run
+  without `models/recommendations/` gets empty `recommendations`; a run
+  without `evaluation/` gets empty `metrics`. Each prints a note.
+  `bundles` is empty until the bundle builder exists.
+- It validates all tables in memory and writes nothing if one fails.
   It refuses an output folder that holds anything other than app tables.
 
 `data/` is gitignored; do not commit an export.
@@ -172,22 +187,65 @@ Rules: `can_bundle` is exactly `can_recommend` and `can_price`. `can_anchor` is
 exactly popular, `can_bundle` and `list_price` above 0. `popularity_band`
 follows the band edges in `run_settings`.
 
+### `models`: the models the app offers
+
+Source: `models/chosen_models.json` (Track B). Key: `model`. One row per
+model, in the order of the app's model picker.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `model` | string | no | Model name, as in `recommendations` and `metrics` (the harness name, e.g. `blend_als_pop_K10`) |
+| `label` | string | no | Display label, e.g. `Blend (final)` |
+| `is_default` | bool | no | The model the app shows first |
+| `position` | int64 | no | Picker order, 1..n without gaps |
+
+Rules: exactly one default model; labels and positions are distinct. When
+`models` is not empty, every `model` in `recommendations`, `bundles` and
+`metrics` is in it. An older export may have an empty `models` table.
+
 ### `recommendations`: top-K list per (player, model)
 
-Source: the models (Track B). Key: (`user_id`, `model`, `rank`).
+Source: `models/recommendations/` (Track B), via the export. Key: (`user_id`,
+`model`, `rank`).
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
 | `user_id` | string | no | Anonymized player ID |
-| `model` | string | no | Model name, as in `metrics` |
-| `rank` | int64 | no | 1 is best; 1..K without gaps |
+| `model` | string | no | Model name, as in `models` and `metrics` |
+| `rank` | int64 | no | 1 is best; 1..K without gaps (K = 20 in the export) |
 | `item_id` | string | no | Game group ID |
 | `score` | float64 | yes | Model score; null for models without one (popularity) |
-| `reason_type` | string | no | `similar_players`, `genre_match`, `popular`, `hidden_gem` (**placeholder values, to agree with Track B**) |
+| `reason_type` | string | no | `similar_players`, `genre_match`, `popular`, `hidden_gem` (`models/reasons.py`) |
+| `because_item_id` | string | yes | A game the player owns that the pick resembles (the liked training game closest in ALS); only for `similar_players` and `hidden_gem`; null when there is none |
 | `reason_text` | string | no | One sentence shown in the app |
 
+`reason_type` means:
+
+- `popular`: a most-played game (popularity lists, and the popularity part of
+  the blend);
+- `genre_match`: a top game of the player's most-played genre (genre
+  popularity);
+- `similar_players`: ALS, players with a similar library play it;
+- `hidden_gem`: an ALS pick outside the `popular` band.
+
+The export writes `reason_text` from these templates (`X` is the name of
+`because_item_id`, the genre is the player's most-played genre as
+`evaluation/harness.py` `main_genres` picks it):
+
+| `reason_type` | With `because_item_id` / genre | Without |
+|---|---|---|
+| `similar_players` | Because you played X | Players with libraries like yours play this |
+| `hidden_gem` | A lesser-known game, because you played X | A lesser-known game players like you enjoy |
+| `genre_match` | A top game in Strategy, your most-played genre | A top game in your favourite genres |
+| `popular` | | One of the most-played games among players in our data |
+
+Coverage: the popularity models and the blend have a list for every player.
+The two ALS models have one only for players with at least one liked training
+game; for anyone else the app shows the default model's list instead.
+
 Rules: a game appears at most once per list. Every game is in `games` with
-`can_recommend`. No player is recommended a game they own.
+`can_recommend`. No player is recommended a game they own. `because_item_id`
+is in `games` and in the player's `player_library`.
 
 ### `bundles`: bundles per (player, model)
 
@@ -266,26 +324,30 @@ Rules: each low edge is below its high edge. `eval_group_low` is above
 When the tables are checked together (`validate_folder`):
 
 - every `user_id` is in `player_profile`;
-- every `item_id`, including those inside `item_ids`, is in `games`;
+- every `item_id`, including those inside `item_ids` and every
+  `because_item_id`, is in `games`;
+- every `model` is in `models`, unless `models` is empty;
 - recommended games can be recommended, and bundled games have `can_bundle`
   and a known price;
-- no recommended or bundled game is in the player's `player_library`;
+- no recommended or bundled game is in the player's `player_library`, and
+  every `because_item_id` is;
 - `player_library` counts match `player_profile` for every player it covers;
 - tiers, evaluation groups and popularity bands follow `run_settings`, and
   `metrics` comes from the run in `run_settings`.
 
 ## Mock data
 
-`python app/make_mock_data.py` writes all eight tables into `app/mock_data/`
-from a fixed seed: 200 made-up players and 300 made-up games, with three
-models (`popularity`, `genre_popularity`, `hybrid`). Its `run_settings` has
+`python app/make_mock_data.py` writes every table into `app/mock_data/`
+from a fixed seed: 200 made-up players and 300 made-up games, with the five
+models and labels of `chosen_models.json` (the blend is the default) and
+metrics for validation and test. As with the real models, players without a
+liked game have no ALS lists. Its `run_settings` has
 mode `mock` and popularity band edges 5 and 25 (scaled to 200 players). The files are committed so
 the app runs right after a clone. A test fails if they no longer match the
 generator; rerun the script after changing it.
 
 ## Open items
 
-- `reason_type` values are placeholders until Track B agrees on them.
 - The genre-score range follows the default `genre_score_clip` in
   `config/local.example.json`. The export refuses a run with another clip
   until `GENRE_SCORE_RANGE` in `app/contract.py` is updated.

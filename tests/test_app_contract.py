@@ -115,6 +115,13 @@ BROKEN = {
     'two settings rows': ('run_settings', lambda f: pd.concat([f, f.assign(run_id='other')]), 'expected one row'),
     'bad export time': ('run_settings', set_value('exported_at', 0, 'yesterday'), 'do not match'),
     'unknown run mode': ('run_settings', set_value('mode', 0, 'test'), 'not in'),
+    'two default models': ('models', lambda f: f.assign(is_default=True), 'exactly one default'),
+    'no default model': ('models', lambda f: f.assign(is_default=False), 'exactly one default'),
+    'shared model label': ('models', set_value('label', 1, 'Popular'), 'share a label'),
+    'model position gap': ('models', lambda f: f.assign(position=f['position'] * 2), 'without gaps'),
+    'because on a popular pick': ('recommendations', lambda f: set_value(
+        'because_item_id', int((f['reason_type'] == 'popular').to_numpy().argmax()), '900000')(f),
+        'because_item_id is set for a reason other than'),
 }
 
 
@@ -132,6 +139,16 @@ def recommend_owned_game(frames):
     owner = library['user_id'].iat[0]
     row = recs.index[recs['user_id'] == owner][0]
     recs.at[row, 'item_id'] = library['item_id'].iat[0]
+    return frames
+
+
+def point_to(frames, owned):
+    """Set because_item_id of the first ALS-reason pick to a game its player owns (or does not own)."""
+    recs, library = frames['recommendations'], frames['player_library']
+    row = recs.index[recs['because_item_id'].notna()][0]
+    mine = set(library.loc[library['user_id'] == recs.at[row, 'user_id'], 'item_id'])
+    recs.at[row, 'because_item_id'] = (sorted(mine)[0] if owned
+                                       else next(i for i in frames['games']['item_id'] if i not in mine))
     return frames
 
 
@@ -170,7 +187,28 @@ CROSS = {
     'metrics of another run': (lambda f: {**f, 'metrics': f['metrics'].assign(run_id='other-run')},
                                'run_id is not the run'),
     'bundle game cannot be bundled': (unbundleable_bundle_game, 'cannot be bundled'),
+    'because game not owned': (lambda f: point_to(f, owned=False), 'because_item_id values the player does not own'),
+    'because game unknown': (lambda f: {**f, 'recommendations': f['recommendations'].assign(
+        because_item_id=f['recommendations']['because_item_id'].where(
+            f['recommendations']['because_item_id'].isna(), '1'))}, 'because_item_id values not in games'),
+    'model not in models': (lambda f: {**f, 'models': f['models'].iloc[1:].assign(position=lambda m: m['position'] - 1)},
+                            'models not in models'),
 }
+
+
+def test_empty_models_table_allows_any_model(frames):
+    tables = {n: to_arrow(f) for n, f in copy(frames).items()}
+    tables['models'] = contract.arrow_schema('models').empty_table()
+    assert not any(contract.validate_tables(tables).values())
+
+
+def test_mock_because_items_are_owned_and_named(frames):
+    tables = {n: to_arrow(f) for n, f in point_to(copy(frames), owned=True).items()}
+    assert not contract.validate_tables(tables)['cross-table']
+    recs = frames['recommendations']
+    assert recs['because_item_id'].notna().any() and recs['user_id'].nunique() == len(frames['player_profile'])
+    als = set(recs.loc[recs['model'] == 'als_preference_weight_r64_a20', 'user_id'])
+    assert 0 < len(als) < len(frames['player_profile'])   # some players fall back to the default model
 
 
 @pytest.mark.parametrize('case', CROSS, ids=list(CROSS))

@@ -10,7 +10,8 @@ those tables; ``docs/data_contract.md`` describes the same thing in prose.
   none). Columns are a closed list: an unexpected column is an error, so a raw
   username or review text cannot slip into the app.
 - ``validate_tables`` / ``validate_folder``: every table plus the checks
-  across tables (known players and games, nothing owned is recommended).
+  across tables (known players, games and models, nothing owned is
+  recommended).
 - ``read_table(folder, name)``: read one table as pandas, validated.
 - ``anonymize_user_id(raw)``: the one definition of the player ID.
 - ``run_settings(frame)``: the run's edges, from which tiers, evaluation groups
@@ -49,7 +50,8 @@ METRIC_GROUP_PATTERN = r'^(all players|[0-9]+-[0-9]+|[0-9]+\+)$'
 PLAY_STATUSES = ('played', 'unplayed', 'unknown')
 PREFERENCE_LABELS = ('like', 'not_like', 'inferred_like', 'unknown')
 POPULARITY_BANDS = ('popular', 'mid', 'niche')
-REASON_TYPES = ('similar_players', 'genre_match', 'popular', 'hidden_gem')  # placeholder: to agree with Track B
+REASON_TYPES = ('similar_players', 'genre_match', 'popular', 'hidden_gem')  # models/reasons.py REASON_TYPES
+BECAUSE_REASONS = ('similar_players', 'hidden_gem')   # the reasons that may name a because_item_id
 ANSWER_SETS = ('all', 'recommendable', 'bundle', 'strong', 'less_popular')  # evaluation/harness.py ANSWER_SETS
 SPLITS = ('validation', 'test')
 RUN_MODES = ('sample', 'full', 'mock')
@@ -146,13 +148,22 @@ TABLES = {t.name: t for t in [
                doc='From train_players and the run\'s popularity band edges; niche = little-known.'),
         Column('can_anchor', 'bool', doc='Popular, can_bundle and not free: a bundle\'s well-known game.'),
     )),
+    Table('models', 'The models the app offers, one row each, in picker order.', ('model',), (
+        Column('model', 'string', doc='Model name, as in recommendations and metrics.'),
+        Column('label', 'string', doc='Display label.'),
+        Column('is_default', 'bool', doc='The model the app shows first; exactly one.'),
+        Column('position', 'int64', min=1, doc='Picker order, 1..n without gaps.'),
+    )),
     Table('recommendations', 'Top-K list per (player, model).', ('user_id', 'model', 'rank'), (
         _user(),
-        Column('model', 'string', doc='Model name, as in metrics.'),
+        Column('model', 'string', doc='Model name, as in models and metrics.'),
         Column('rank', 'int64', min=1, doc='1 is best; 1..K without gaps.'),
         _item(),
         Column('score', 'float64', nullable=True, doc='Model score; null when the model has none.'),
-        Column('reason_type', 'string', allowed=REASON_TYPES, doc='Why it is recommended (placeholder values).'),
+        Column('reason_type', 'string', allowed=REASON_TYPES, doc='Why it is recommended.'),
+        Column('because_item_id', 'string', nullable=True,
+               doc='An owned game the pick resembles ("Because you played X"); only for similar_players and '
+                   'hidden_gem.'),
         Column('reason_text', 'string', doc='One readable sentence for the app.'),
     )),
     Table('bundles', 'Bundles per (player, model).', ('user_id', 'model', 'bundle_rank'), (
@@ -377,9 +388,19 @@ def _games_rules(df):
             + _count(df['can_anchor'] != anchor, 'can_anchor is not popular, can_bundle and priced above 0'))
 
 
+def _model_rules(df):
+    defaults = int(df['is_default'].sum())
+    problems = [] if df.empty or defaults == 1 else [f'expected exactly one default model, found {defaults}']
+    return (problems + _count(df['label'].duplicated(), 'two models share a label')
+            + _count(df['position'].duplicated(), 'two models share a position')
+            + ([] if df.empty or df['position'].max() == len(df) else ['position is not 1..n without gaps']))
+
+
 def _recommendation_rules(df):
     return (_count(df.duplicated(['user_id', 'model', 'item_id']), 'a game appears twice in one list')
-            + _gapless(df, ['user_id', 'model'], 'rank', 'lists'))
+            + _gapless(df, ['user_id', 'model'], 'rank', 'lists')
+            + _count(df['because_item_id'].notna() & ~df['reason_type'].isin(BECAUSE_REASONS),
+                     f'because_item_id is set for a reason other than {list(BECAUSE_REASONS)}'))
 
 
 def _bundle_rules(df):
@@ -421,6 +442,7 @@ ROW_RULES = {
     'player_profile': _profile_rules,
     'player_library': _library_rules,
     'games': _games_rules,
+    'models': _model_rules,
     'recommendations': _recommendation_rules,
     'bundles': _bundle_rules,
     'metrics': _metric_rules,
@@ -475,12 +497,21 @@ def _cross_table_problems(frames):
     if 'bundles' in frames:
         exploded = frames['bundles'][['user_id', 'item_ids']].explode('item_ids').rename(columns={'item_ids': 'item_id'})
         picked.append(('bundles', exploded))
+    because = None  # (user_id, item_id) of the owned games recommendations point to
+    if 'recommendations' in frames:
+        recs = frames['recommendations']
+        because = recs.loc[recs['because_item_id'].notna(), ['user_id', 'because_item_id']].rename(
+            columns={'because_item_id': 'item_id'})
     if games is not None:
         by_id = games.set_index('item_id')
         if 'player_library' in frames:
             n = int((~frames['player_library']['item_id'].isin(by_id.index)).sum())
             if n:
                 problems.append(f'player_library: {n} rows for games not in games')
+        if because is not None:
+            n = int((~because['item_id'].isin(by_id.index)).sum())
+            if n:
+                problems.append(f'recommendations: {n} because_item_id values not in games')
         for name, pairs in picked:
             known = pairs['item_id'].isin(by_id.index)
             if (~known).sum():
@@ -511,6 +542,10 @@ def _cross_table_problems(frames):
             n = int(pd.MultiIndex.from_frame(pairs[['user_id', 'item_id']]).isin(owned).sum())
             if n:
                 problems.append(f'{name}: {n} recommended games the player already owns')
+        if because is not None and len(because):
+            n = int((~pd.MultiIndex.from_frame(because).isin(owned)).sum())
+            if n:
+                problems.append(f'recommendations: {n} because_item_id values the player does not own')
         if 'player_profile' in frames:
             counts = (library.assign(_played=library['play_status'] == 'played',
                                      _unplayed=library['play_status'] == 'unplayed')
@@ -522,6 +557,14 @@ def _cross_table_problems(frames):
                      | (profile['library_unplayed_games'] != counts['unplayed'])).sum())
             if n:
                 problems.append(f'player_library: library counts differ from player_profile for {n} players')
+    models = frames.get('models')
+    if models is not None and not models.empty:
+        known = set(models['model'])
+        for name in ['recommendations', 'bundles', 'metrics']:
+            if name in frames:
+                unknown = sorted(set(frames[name]['model']) - known)
+                if unknown:
+                    problems.append(f'{name}: models not in models {unknown[:5]}')
     if 'run_settings' in frames and len(frames['run_settings']) == 1:
         problems += _settings_problems(run_settings(frames['run_settings']), frames)
     return problems
