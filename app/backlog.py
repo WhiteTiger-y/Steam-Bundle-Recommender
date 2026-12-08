@@ -13,13 +13,6 @@ def display_name(name, item_id) -> str:
     return f'Unknown game ({item_id})' if pd.isna(name) else str(name)
 
 
-def price_label(price) -> str:
-    """'Free', '$9.99', or '–' when the price is unknown."""
-    if pd.isna(price):
-        return '–'
-    return 'Free' if price == 0 else f'${price:,.2f}'
-
-
 def _as_list(values) -> list:
     return [] if values is None or isinstance(values, float) else [str(v) for v in values]
 
@@ -63,12 +56,15 @@ def backlog_summary(games: pd.DataFrame) -> dict:
 
 
 def unplayed_table(games: pd.DataFrame) -> pd.DataFrame:
-    """The unplayed games for display: Game, Genres (comma-separated), Price."""
+    """The unplayed games for display: Game, Genres (comma-separated), Price (float; NaN when unknown).
+
+    Price stays numeric so the table sorts by it; the page formats it.
+    """
     rows = games[games['play_status'] == 'unplayed']
     return pd.DataFrame({
         'Game': rows['name'].to_list(),
         'Genres': [', '.join(g) if len(g) else '–' for g in rows['genres']],
-        'Price': [price_label(p) for p in rows['list_price']],
+        'Price': rows['list_price'].astype(float).to_list(),
     })
 
 
