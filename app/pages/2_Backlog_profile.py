@@ -95,7 +95,9 @@ else:
     if table.empty:
         st.info('No unplayed games: this player has played everything they own.')
     else:
-        st.dataframe(table, hide_index=True, width='stretch')
+        st.dataframe(table, hide_index=True, width='stretch',
+                     column_config={'Price': st.column_config.NumberColumn(
+                         format='$%.2f', help='2017-18 store list price (USD); empty when unknown.')})
 
 # --- genre taste -------------------------------------------------------------------
 st.markdown('#### Genre taste')

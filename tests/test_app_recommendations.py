@@ -144,15 +144,16 @@ def test_list_table_formats_rows():
                           'list_price': [4.99, 0.0, 10.0], 'can_price': [True, True, False]})
     table = list_table(rows, games)
     assert list(table.columns) == TABLE_COLUMNS
-    assert table.to_dict('list') == {
+    assert table.drop(columns='Price').to_dict('list') == {
         'Rank': [1, 2, 3, 4],
         'Game': ['Gem', 'Free one', 'Unknown game (3)', 'Unknown game (9)'],
         'Hidden gem': [True, False, False, False],
         'Genres': ['RPG, Indie', '–', 'Action', '–'],
-        'Price': ['$4.99', 'Free', '–', '–'],
         'Why': ['A lesser-known game, because you played X', 'Popular', 'Because you played X', 'Popular'],
     }
     assert gem_count(rows) == 1
+    assert table['Price'].dtype == float  # numeric so the table sorts by price; unknown is NaN
+    assert table['Price'].tolist()[:2] == [4.99, 0.0] and table['Price'].iloc[2:].isna().all()
 
 
 def test_list_table_of_a_mock_player(tables, choices):
@@ -200,6 +201,9 @@ def test_page_shows_the_default_model_first(tables, choices):
     assert picker.options == [choices.labels[m] for m in choices.names]
     table = at.dataframe[0].value
     assert list(table.columns) == TABLE_COLUMNS and len(table) == TOP_N
+    assert pd.api.types.is_float_dtype(table['Price'])
+    price = json.loads(at.dataframe[0].proto.columns)['Price']
+    assert price['type_config'] == {'type': 'number', 'format': '$%.2f'}
     assert 'Top 20 from Blend (final)' in texts(at.markdown)
     assert not at.info
 

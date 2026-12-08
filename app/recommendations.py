@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from app.backlog import display_name, price_label
+from app.backlog import display_name
 
 TOP_N = 20
 GENRE_MODEL = 'genre_popularity'  # Track B's model name (<run>/models/chosen_models.json)
@@ -94,8 +94,8 @@ def _genres_text(genres) -> str:
 def list_table(rows: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
     """The list for display (TABLE_COLUMNS): rank, game name, hidden gem (bool), genres, price, reason.
 
-    Price is 'Free', '$x.xx', or '–' when not known (can_price false or the
-    game missing from games).
+    Price is a float (0 when free), NaN when not known (can_price false or
+    the game missing from games); numeric so the table sorts by it.
     """
     info = games[['item_id', 'name', 'genres_clean', 'list_price', 'can_price']]
     joined = rows[['rank', 'item_id', 'reason_type', 'reason_text']].merge(info, on='item_id', how='left',
@@ -106,7 +106,7 @@ def list_table(rows: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
         'Game': [display_name(n, i) for n, i in zip(joined['name'], joined['item_id'])],
         'Hidden gem': (joined['reason_type'] == 'hidden_gem').to_list(),
         'Genres': [_genres_text(g) for g in joined['genres_clean']],
-        'Price': [price_label(p) for p in prices],
+        'Price': prices.astype(float).to_list(),
         'Why': joined['reason_text'].to_list(),
     }, columns=TABLE_COLUMNS)
 

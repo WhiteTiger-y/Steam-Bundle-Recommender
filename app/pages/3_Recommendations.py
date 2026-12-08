@@ -77,7 +77,8 @@ st.dataframe(table, hide_index=True, width='stretch',
                  'Hidden gem': st.column_config.CheckboxColumn(
                      '💎 Gem', width='small',
                      help='Hidden gem: a lesser-known game (outside the popular band) that suits this player.'),
-                 'Price': st.column_config.TextColumn(width='small', help='2017-18 store list price (USD).'),
+                 'Price': st.column_config.NumberColumn(
+                     format='$%.2f', width='small', help='2017-18 store list price (USD); empty when unknown.'),
                  'Why': st.column_config.TextColumn(width='large'),
              })
 st.caption('Owned games are never recommended. Popularity means play counts among the players in our data '
