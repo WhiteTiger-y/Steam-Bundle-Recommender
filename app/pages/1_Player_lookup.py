@@ -87,3 +87,4 @@ if summary['note']:
     st.info(summary['note'])
 if summary['owned_games']:
     st.page_link('pages/2_Backlog_profile.py', label='See this player\'s backlog profile', icon=':material/arrow_forward:')
+st.page_link('pages/3_Recommendations.py', label='See recommendations for this player', icon=':material/arrow_forward:')

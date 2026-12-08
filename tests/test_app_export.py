@@ -41,6 +41,21 @@ LIBRARIES = {
 }
 RAW_NAMES = list(LIBRARIES)
 
+# Track B's chosen models (models/chosen_models.json), in picker order; the blend is the default
+POP, GENRE, ALS, GEM, BLEND = CHOSEN = ['global_popularity', 'genre_popularity', 'als_r64', 'als_r64_gem4', 'blend_K10']
+LABELS = ['Popular', 'Popular in your genre', 'ALS', 'ALS + gem boost', 'Blend (final)']
+TUNING = 'als_r32'        # a tuning run: has lists and results in the run, but is not chosen
+POPULARITY_ORDER = ['10', '20', '30', '40', '60', '50', '70']   # recommendable games, most played first
+# ALS lists (only players with a liked training game): player -> [(game, reason, because)]
+ALS_LISTS = {
+    'mid_gamer': [('60', 'similar_players', '30'), ('70', 'hidden_gem', '30')],
+    '76561198000000001': [('50', 'similar_players', '60')],
+}
+GEM_LISTS = {
+    'mid_gamer': [('70', 'hidden_gem', '30'), ('60', 'similar_players', None)],      # no pointer: generic text
+    '76561198000000001': [('50', 'hidden_gem', '80')],                              # 80 is not owned: nulled
+}
+
 
 # --- the fake run ------------------------------------------------------------------
 
@@ -81,7 +96,43 @@ def hidden_pairs():
     return pairs
 
 
-def make_run(base, evaluation=True):
+def unowned(user):
+    mine = {item for item, _ in LIBRARIES[user]}
+    return [item for item in POPULARITY_ORDER if item not in mine]
+
+
+def make_recommendations(run):
+    """models/recommendations as 05_recommendations writes it: raw user IDs, one Parquet file."""
+    rows = []
+
+    def add(model, user, picks, scored=True):
+        for rank, (item, reason, because) in enumerate(picks, start=1):
+            rows.append({'user_id': user, 'model': model, 'rank': rank, 'item_id': item,
+                         'score': 1.0 / rank if scored else None, 'reason_type': reason, 'because_item_id': because})
+    for user in LIBRARIES:
+        add(POP, user, [(item, 'popular', None) for item in unowned(user)], scored=False)
+        add(GENRE, user, [(item, 'genre_match' if 'Action' in GAMES[item][1] else 'popular', None)
+                          for item in unowned(user)], scored=False)
+        blend = [(item, 'popular', None) for item in unowned(user)]
+        if user in ALS_LISTS:
+            add(ALS, user, ALS_LISTS[user])
+            add(GEM, user, GEM_LISTS[user])
+            add(TUNING, user, ALS_LISTS[user])
+            blend = [GEM_LISTS[user][0]] + [pick for pick in blend if pick[0] != GEM_LISTS[user][0][0]]
+        if user == 'mid_gamer':
+            blend[-1] = (blend[-1][0], 'popular', '30')     # a pointer on a popular pick: nulled
+        add(BLEND, user, blend)
+    recs = pd.DataFrame(rows).astype({'rank': 'int64', 'score': 'float64'})
+    (run / 'models/recommendations').mkdir(parents=True)
+    recs.to_parquet(run / 'models/recommendations/part-0.parquet', index=False)
+    models = [{'model': m, 'label': label, 'params': {}} for m, label in zip(CHOSEN, LABELS)]
+    models[-1]['default'] = True
+    (run / 'models/chosen_models.json').write_text(json.dumps({'run_id': RUN_ID, 'top_k': 20, 'models': models}),
+                                                   encoding='utf-8')
+    return recs
+
+
+def make_run(base, evaluation=True, models=True):
     run = base / RUN_ID
     hidden = hidden_pairs()
     full = pd.DataFrame([
@@ -132,22 +183,30 @@ def make_run(base, evaluation=True):
     (run / 'reports').mkdir()
     (run / 'reports/03_user_cleaning.json').write_text(json.dumps(
         {'run_id': RUN_ID, 'step': '03_user_cleaning', 'mode': 'sample', 'parameters': SETTINGS}), encoding='utf-8')
+    if models:
+        make_recommendations(run)
     if evaluation:
         (run / 'evaluation').mkdir()
         write_result(run / 'evaluation/global_popularity__validation.json', reportable=True)
         write_result(run / 'evaluation/old_model__validation.json', reportable=False)
+        if models:
+            for model in [*CHOSEN, TUNING]:
+                for split in ['validation', 'test']:
+                    if (model, split) not in [(BLEND, 'test'), (TUNING, 'test')]:   # the blend has no test file
+                        write_result(run / f'evaluation/{model}__{split}.json', reportable=True)
     return run
 
 
 def write_result(path, reportable):
     """A harness result (evaluation/harness.py evaluate) for two groups, two answer sets and K 5, 10."""
+    model, split = path.stem.split('__')
     metric = lambda players, answer_set, n, hit: {
-        'model': 'global_popularity', 'split': 'validation', 'players': players, 'answer_set': answer_set,
+        'model': model, 'split': split, 'players': players, 'answer_set': answer_set,
         'answers': n, 'hit@5': hit if n else None, 'ndcg@5': hit / 2 if n else None,
         'hit@10': min(1.0, 2 * hit) if n else None, 'ndcg@10': hit if n else None}
     beyond = {'catalog_coverage': 0.5, 'popular_share': 0.5, 'mid_share': 0.25, 'little_known_share': 0.25,
               'novelty_bits': 1.5}
-    result = {'model': path.stem.split('__')[0], 'split': 'validation', 'ks': [5, 10], 'players': 2,
+    result = {'model': model, 'split': split, 'ks': [5, 10], 'players': 2,
               'split_on_merged_ids': reportable,
               'metrics': [metric('all players', 'all', 2, 0.5), metric('all players', 'less_popular', 0, None),
                           metric(GROUPS[1], 'bundle', 1, 0.0), metric(None, 'all', 1, 0.0)],
@@ -168,6 +227,10 @@ def read(out, name):
     return contract.read_table(out, name)
 
 
+def anon(raw):
+    return contract.anonymize_user_id(raw, SALT)
+
+
 # --- the export ------------------------------------------------------------------------
 
 def test_export_passes_the_contract(run, tmp_path):
@@ -176,7 +239,8 @@ def test_export_passes_the_contract(run, tmp_path):
     assert contract.validate_folder(out) == {name: [] for name in [*contract.TABLES, 'cross-table']}
     assert summary['rows']['player_profile'] == len(LIBRARIES)
     assert summary['rows']['player_library'] == sum(map(len, LIBRARIES.values()))
-    assert summary['rows']['recommendations'] == summary['rows']['bundles'] == 0
+    assert summary['rows']['bundles'] == 0
+    assert summary['rows']['models'] == len(CHOSEN) and summary['rows']['recommendations'] > 0
     assert summary['rows']['games'] == len(GAMES)
 
 
@@ -218,7 +282,8 @@ def test_games_carry_the_bundle_columns(run, tmp_path):
     assert list(games.loc['20', 'genres_clean']) == ['Indie', 'Casual']
 
 
-def test_metrics_come_from_reportable_results(run, tmp_path):
+def test_metrics_come_from_reportable_results(tmp_path):
+    run = make_run(tmp_path / 'runs', models=False)  # an older run: every result in evaluation/
     out = tmp_path / 'export'
     summary = run_export(run, out, players_per_tier=None)
     metrics = read(out, 'metrics')
@@ -230,6 +295,140 @@ def test_metrics_come_from_reportable_results(run, tmp_path):
     assert metrics.loc[metrics['answers'] == 0, 'hit_rate'].isna().all()
     assert any('old_model__validation.json' in note for note in summary['notes'])
     assert any('without an evaluation group' in note for note in summary['notes'])
+
+
+def test_metrics_cover_the_chosen_models_on_both_splits(run, tmp_path):
+    out = tmp_path / 'export'
+    summary = run_export(run, out, players_per_tier=None)
+    metrics = read(out, 'metrics')
+    assert set(metrics['model']) == set(CHOSEN)                            # no tuning run, no old_model
+    splits = metrics.groupby('model')['split'].agg(lambda s: sorted(set(s))).to_dict()
+    assert splits == {**{m: ['test', 'validation'] for m in CHOSEN}, BLEND: ['validation']}
+    assert any(f'{BLEND}__test.json' in note for note in summary['notes'])
+
+
+def test_models_come_from_chosen_models(run, tmp_path):
+    out = tmp_path / 'export'
+    run_export(run, out, players_per_tier=None)
+    models = read(out, 'models')
+    assert models['model'].tolist() == CHOSEN and models['label'].tolist() == LABELS
+    assert models['position'].tolist() == [1, 2, 3, 4, 5]
+    assert models.loc[models['is_default'], 'model'].tolist() == [BLEND]
+
+
+def test_recommendations_are_the_chosen_lists_anonymized(run, tmp_path):
+    out = tmp_path / 'export'
+    summary = run_export(run, out, players_per_tier=None)
+    recs = read(out, 'recommendations')
+    assert set(recs['model']) == set(CHOSEN)                               # the tuning run is left out
+    assert any(TUNING in note for note in summary['notes'])
+    assert set(recs['user_id']) <= set(read(out, 'player_profile')['user_id'])
+    cold = recs[(recs['user_id'] == anon('cold_kid')) & (recs['model'] == POP)]
+    assert cold['item_id'].tolist() == unowned('cold_kid') and cold['score'].isna().all()
+    als = recs[recs['model'] == ALS].set_index(['user_id', 'item_id'])
+    assert als.loc[(anon('mid_gamer'), '70'), 'score'] == 0.5
+
+
+def test_als_lists_only_for_players_with_a_liked_game(run, tmp_path):
+    out = tmp_path / 'export'
+    summary = run_export(run, out, players_per_tier=None)
+    recs = read(out, 'recommendations')
+    covered = recs.groupby('model')['user_id'].agg(set).to_dict()
+    with_games = {anon(u) for u in LIBRARIES if unowned(u)}                 # js41637 owns every game
+    assert covered[POP] == covered[GENRE] == covered[BLEND] == with_games
+    assert covered[ALS] == covered[GEM] == {anon(u) for u in ALS_LISTS}
+    assert any(note.startswith(f'{ALS}: 4 of 6 demo players have no list') for note in summary['notes'])
+
+
+def test_reason_text_follows_the_templates(run, tmp_path):
+    out = tmp_path / 'export'
+    summary = run_export(run, out, players_per_tier=None)
+    recs = read(out, 'recommendations').set_index(['user_id', 'model', 'item_id'])
+    mid, other = anon('mid_gamer'), anon('76561198000000001')
+    def row(user, model, item):
+        because, text = recs.loc[(user, model, item), ['because_item_id', 'reason_text']]
+        return [None if pd.isna(because) else because, text]
+    assert row(mid, ALS, '60') == ['30', 'Because you played Neon Circuit']
+    assert row(mid, ALS, '70') == ['30', 'A lesser-known game, because you played Neon Circuit']
+    assert row(mid, GEM, '60') == [None, 'Players with libraries like yours play this']
+    assert row(other, GEM, '50') == [None, 'A lesser-known game players like you enjoy']   # 80 is not owned
+    assert row(mid, BLEND, '60') == [None, 'One of the most-played games among players in our data']
+    # nulled: 80 in the gem list and the blend (copied from it), and the pointer on the popular pick
+    assert any('set 3 because_item_id values to null' in note for note in summary['notes'])
+    # genre_match names the player's main genre; cold_kid's only played training game is Action
+    assert row(anon('cold_kid'), GENRE, '60') == [None, 'A top game in Action, your most-played genre']
+
+
+def test_genre_match_without_a_main_genre_gets_the_general_sentence():
+    recs = pd.DataFrame({'user_id': ['a'], 'reason_type': ['genre_match'], 'because_item_id': [None]})
+    assert export.reason_texts(recs, pd.Series(dtype=object), pd.Series(dtype=object)) == [
+        'A top game in your favourite genres']
+
+
+@pytest.fixture
+def spark_or_skip(request):
+    """conftest's Spark session; skips (instead of erroring) on machines without Java 17."""
+    try:
+        return request.getfixturevalue('spark')
+    except RuntimeError as error:
+        pytest.skip(f'Spark cannot start here: {error}')
+
+
+def test_main_genres_match_the_harness(spark_or_skip):
+    from evaluation import harness
+    spark = spark_or_skip
+    scores = pd.DataFrame([  # ties on exposure_weight go to the first name; unplayed genres never count
+        ('a', 'Action', 2, 1.5), ('a', 'Indie', 3, 1.5), ('a', 'RPG', 1, 0.5),
+        ('b', 'Racing', 0, 9.0), ('b', 'Strategy', 1, 0.2),
+        ('c', 'Action', 0, 0.0),
+        ('d', 'Casual', 4, 2.0), ('d', 'Adventure', 1, 2.5)],
+        columns=['user_id', 'genre', 'played_games', 'exposure_weight'])
+    expected = {r['user_id']: r['main_genre']
+                for r in harness.main_genres(spark.createDataFrame(scores)).collect()}
+    assert export.main_genres(scores).to_dict() == expected == {'a': 'Action', 'b': 'Strategy', 'd': 'Adventure'}
+
+
+def test_top_k_cuts_long_lists(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(export, 'TOP_K', 2)
+    out = tmp_path / 'export'
+    run_export(run, out, players_per_tier=None)
+    assert read(out, 'recommendations').groupby(['user_id', 'model']).size().max() == 2
+
+
+def test_an_owned_game_in_a_list_fails_the_export(run, tmp_path):
+    path = run / 'models/recommendations/part-0.parquet'
+    recs = pd.read_parquet(path)
+    first = recs.index[(recs['user_id'] == 'cold_kid') & (recs['model'] == POP)][0]
+    recs.loc[first, 'item_id'] = '10'                                      # cold_kid owns 10
+    recs.to_parquet(path, index=False)
+    with pytest.raises(ValueError, match='nothing was written(.|\n)*already owns'):
+        run_export(run, tmp_path / 'export', players_per_tier=None)
+    assert not (tmp_path / 'export').exists()
+
+
+def test_a_run_without_models_gets_empty_models_and_recommendations(tmp_path):
+    run = make_run(tmp_path / 'runs', models=False)
+    out = tmp_path / 'export'
+    summary = run_export(run, out, players_per_tier=None)
+    assert summary['rows']['models'] == summary['rows']['recommendations'] == 0
+    assert any('chosen_models.json' in note for note in summary['notes'])
+    assert contract.validate_folder(out) == {name: [] for name in [*contract.TABLES, 'cross-table']}
+
+
+def test_chosen_models_without_lists_give_empty_recommendations(run, tmp_path):
+    import shutil
+    shutil.rmtree(run / 'models/recommendations')
+    summary = run_export(run, tmp_path / 'export', players_per_tier=None)
+    assert summary['rows']['models'] == len(CHOSEN) and summary['rows']['recommendations'] == 0
+    assert any('models/recommendations/' in note for note in summary['notes'])
+
+
+def test_chosen_models_of_another_run_are_refused(run, tmp_path):
+    path = run / 'models/chosen_models.json'
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding='utf-8')), 'run_id': 'other'}),
+                    encoding='utf-8')
+    with pytest.raises(export.ExportError, match='for run other'):
+        run_export(run, tmp_path / 'export')
 
 
 def test_run_without_evaluation_gets_empty_metrics(tmp_path):
@@ -254,7 +453,7 @@ def test_demo_sample_limits_every_player_table(run, tmp_path):
     run_export(run, out, players_per_tier=1)
     profile = read(out, 'player_profile')
     assert profile['user_tier'].value_counts().to_dict() == {t: 1 for t in contract.USER_TIERS}
-    for name in ['player_library', 'player_genres']:
+    for name in ['player_library', 'player_genres', 'recommendations']:
         assert set(read(out, name)['user_id']) <= set(profile['user_id'])
     assert contract.run_settings(read(out, 'run_settings')).demo_players_per_tier == 1
 

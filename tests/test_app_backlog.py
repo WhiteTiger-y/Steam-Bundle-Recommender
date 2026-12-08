@@ -1,4 +1,5 @@
 """Backlog profile logic (app/backlog.py) on the mock data, and the Backlog page in Streamlit's AppTest."""
+import json
 import math
 
 import pandas as pd
@@ -8,7 +9,7 @@ import pytest
 
 from app import contract, settings
 from app.backlog import (LIBRARY_COLUMNS, backlog_summary, display_name, genre_scores, genre_scores_long,
-                         player_library, price_label, unplayed_table)
+                         player_library, unplayed_table)
 from app.data import PLAYER_KEY
 from app.make_mock_data import write_mock_data
 
@@ -32,13 +33,9 @@ def library_of(tables, user_id):
 
 # --- small helpers ---------------------------------------------------------------
 
-def test_display_name_and_price_label():
+def test_display_name():
     assert display_name('Shadow Tide', '900000') == 'Shadow Tide'
     assert display_name(None, '900040') == 'Unknown game (900040)'
-    assert price_label(0.0) == 'Free'
-    assert price_label(9.99) == '$9.99'
-    assert price_label(1234.5) == '$1,234.50'
-    assert price_label(float('nan')) == price_label(None) == '–'
 
 
 # --- library join ----------------------------------------------------------------
@@ -116,8 +113,9 @@ def test_unplayed_table_formats_rows():
         ('4', 'D', ['Action'], 20.0, 'played'),
     ])
     table = unplayed_table(games)
-    assert table.to_dict('list') == {'Game': ['A', 'B', 'C'], 'Genres': ['RPG, Indie', '–', 'Indie'],
-                                     'Price': ['$10.00', '–', 'Free']}
+    assert table[['Game', 'Genres']].to_dict('list') == {'Game': ['A', 'B', 'C'], 'Genres': ['RPG, Indie', '–', 'Indie']}
+    assert table['Price'].dtype == float  # numeric so the table sorts by price; unknown is NaN
+    assert table['Price'].tolist()[::2] == [10.0, 0.0] and math.isnan(table['Price'].iloc[1])
 
 
 def test_unplayed_table_of_the_mock_unplayed_library(tables):
@@ -181,7 +179,10 @@ def test_page_for_a_warm_player(tables):
     assert not at.exception
     assert [m.label for m in at.metric] == ['Owned games', 'Played', 'Unplayed', 'Backlog share', 'Backlog value']
     unplayed = tables['player_profile'].set_index('user_id').loc[user_id, 'library_unplayed_games']
-    assert len(at.dataframe[0].value) == unplayed
+    table = at.dataframe[0].value
+    assert len(table) == unplayed
+    assert pd.api.types.is_float_dtype(table['Price'])
+    assert json.loads(at.dataframe[0].proto.columns)['Price']['type_config'] == {'type': 'number', 'format': '$%.2f'}
     assert len(at.get('vega_lite_chart')) == 2
 
 

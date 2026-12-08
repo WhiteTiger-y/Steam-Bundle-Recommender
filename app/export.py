@@ -1,7 +1,7 @@
 """Export the web app's tables from one finished pipeline run.
 
 Reads a run folder (normally a copy of the frozen run) with pandas and pyarrow
-and writes the eight tables of the data contract (``app/contract.py``,
+and writes the tables of the data contract (``app/contract.py``,
 ``docs/data_contract.md``) into one folder that the app reads. No Spark or Java
 is needed, so anyone with a copy of the run folder can run it:
 
@@ -16,9 +16,16 @@ What it does:
   ``--all-players``;
 - replaces Steam usernames with salted hashes (``app.contract.anonymize_user_id``;
   salt from ``STEAM_APP_USER_ID_SALT`` or the fixed default);
-- writes ``metrics`` from the harness results in ``evaluation/`` (empty when
-  the run has not been evaluated) and empty ``recommendations`` and
-  ``bundles`` until the models produce them;
+- reads Track B's ``models/chosen_models.json`` (the models the app offers,
+  their labels and the default) into ``models``, and their lists in
+  ``models/recommendations/`` into ``recommendations`` (top 20, demo players
+  only, with ``reason_text`` built from ``reason_type`` and
+  ``because_item_id``);
+- writes ``metrics`` from the harness results in ``evaluation/`` for those
+  models, validation and test;
+- writes empty tables, with a note, for whatever the run does not have yet
+  (an older run without ``models/`` or ``evaluation/``); ``bundles`` stays
+  empty until the bundle builder exists;
 - records the run's settings in ``run_settings``, so the app's tier, group and
   band labels match the run;
 - validates every table against the contract before writing anything.
@@ -38,8 +45,8 @@ import pyarrow as pa  # noqa: E402
 import pyarrow.dataset as ds  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
 
-from app.contract import (GENRE_SCORE_RANGE, TABLES, anonymize_user_id, arrow_schema,  # noqa: E402
-                          table_path, validate_folder, validate_tables)
+from app.contract import (BECAUSE_REASONS, GENRE_SCORE_RANGE, SPLITS, TABLES, anonymize_user_id,  # noqa: E402
+                          arrow_schema, table_path, validate_folder, validate_tables)
 from app.settings import (DATA_DIR_ENV, DEFAULT_USER_ID_SALT, MOCK_DATA_DIR, USER_ID_SALT_ENV,  # noqa: E402
                           user_id_salt)
 
@@ -48,6 +55,9 @@ DEFAULT_PLAYERS_PER_TIER = 200
 DEFAULT_SEED = 42
 REPORT = 'reports/03_user_cleaning.json'  # written when cleaning step 3 finishes; holds the run's settings
 EVALUATION = 'evaluation'                 # harness results, <model>__<split>.json (optional)
+CHOSEN_MODELS = 'models/chosen_models.json'  # Track B: the models the app offers (optional)
+RECOMMENDATIONS = 'models/recommendations'   # Track B: lists for every player, raw user IDs (optional)
+TOP_K = 20                                   # games per list the app shows
 
 # The Parquet folders read from the run, and the columns used from each.
 SOURCES = {
@@ -58,7 +68,11 @@ SOURCES = {
                             'eval_group'],
     'features/game_interactions_full': ['user_id', 'item_id', 'playtime_min', 'play_status'],
     'features/preference_signals': ['user_id', 'item_id', 'preference_label'],
-    'features/user_genre_scores': ['user_id', 'genre', 'played_games', 'exposure_score', 'satisfaction_score'],
+    'features/user_genre_scores': ['user_id', 'genre', 'played_games', 'exposure_score', 'satisfaction_score',
+                                   'exposure_weight'],  # exposure_weight: main genre only, not exported
+}
+OPTIONAL_SOURCES = {
+    RECOMMENDATIONS: ['user_id', 'model', 'rank', 'item_id', 'score', 'reason_type', 'because_item_id'],
 }
 SETTINGS_KEYS = ('mode', 'user_tier_edges', 'eval_group_edges', 'popularity_band_edges', 'min_split_played_games',
                  'genre_score_clip')
@@ -94,12 +108,12 @@ def check_run(run_dir: Path) -> dict:
 
 
 def read_source(run_dir: Path, name: str, users=None) -> pd.DataFrame:
-    """SOURCES[name] columns of one Spark output folder, optionally only rows of `users` (raw IDs).
+    """SOURCES (or OPTIONAL_SOURCES) columns of one Parquet folder, optionally only rows of `users` (raw IDs).
 
     pyarrow skips Spark's _SUCCESS and .crc files.
     """
     dataset = ds.dataset(run_dir / name, format='parquet')
-    columns = SOURCES[name]
+    columns = SOURCES[name] if name in SOURCES else OPTIONAL_SOURCES[name]
     missing = [c for c in columns if c not in dataset.schema.names]
     if missing:
         raise ExportError(f'{name} has no columns {missing}: the pipeline changed; update app/export.py')
@@ -128,6 +142,60 @@ def anonymizer(raw_ids, salt: str) -> dict:
 
 def as_list(values) -> list:
     return [] if values is None else [str(v) for v in values]
+
+
+def read_chosen_models(run_dir: Path, run_id: str) -> pd.DataFrame | None:
+    """The models table from Track B's chosen_models.json, in its order; None when the run has no such file."""
+    path = run_dir / CHOSEN_MODELS
+    if not path.is_file():
+        return None
+    try:
+        chosen = json.loads(path.read_text(encoding='utf-8'))
+        entries = chosen['models']
+        models = pd.DataFrame({
+            'model': [str(e['model']) for e in entries],
+            'label': [str(e['label']) for e in entries],
+            'is_default': [bool(e.get('default', False)) for e in entries],
+            'position': pd.Series(range(1, len(entries) + 1), dtype='int64'),
+        })
+    except (ValueError, KeyError, TypeError) as error:
+        raise ExportError(f'{CHOSEN_MODELS} is not a list of models with model and label: {error!r}') from error
+    if chosen.get('run_id') not in (None, run_id):
+        raise ExportError(f'{CHOSEN_MODELS} is for run {chosen["run_id"]}, not {run_id}')
+    if models.empty:
+        raise ExportError(f'{CHOSEN_MODELS} lists no models')
+    return models
+
+
+def main_genres(genres: pd.DataFrame) -> pd.Series:
+    """user_id -> most-played taste genre: largest exposure_weight among genres with played_games > 0, ties by name.
+
+    A pandas copy of evaluation/harness.py main_genres, which genre_popularity uses to pick
+    the genre_match games (tests/test_app_export.py checks that both agree).
+    """
+    played = genres[genres['played_games'] > 0]
+    ordered = played.sort_values(['user_id', 'exposure_weight', 'genre'], ascending=[True, False, True])
+    return ordered.drop_duplicates('user_id').set_index('user_id')['genre']
+
+
+def reason_texts(recs: pd.DataFrame, names: pd.Series, main_genre: pd.Series) -> list:
+    """One sentence per recommendation from reason_type, the because game's name and the player's main genre."""
+    texts = []
+    for reason, because, user in zip(recs['reason_type'], recs['because_item_id'], recs['user_id']):
+        game = None if pd.isna(because) else names.get(because)
+        if reason == 'similar_players':
+            text = f'Because you played {game}' if game else 'Players with libraries like yours play this'
+        elif reason == 'hidden_gem':
+            text = (f'A lesser-known game, because you played {game}' if game
+                    else 'A lesser-known game players like you enjoy')
+        elif reason == 'genre_match':
+            genre = main_genre.get(user)
+            text = (f'A top game in {genre}, your most-played genre' if genre
+                    else 'A top game in your favourite genres')
+        else:  # popular: popularity is counted over the dataset's training players, not all of Steam
+            text = 'One of the most-played games among players in our data'
+        texts.append(text)
+    return texts
 
 
 # ---------------------------------------------------------------------------
@@ -174,10 +242,73 @@ def games_table(run_dir: Path) -> pd.DataFrame:
     return games.sort_values('item_id', key=lambda s: s.str.zfill(12), ignore_index=True)
 
 
-def metrics_table(run_dir: Path, run_id: str) -> tuple[pd.DataFrame, list]:
-    """One row per (model, split, answer set, group, K) from evaluation/*.json; notes on what was skipped."""
+def recommendations_table(run_dir: Path, ids: dict, models: pd.DataFrame | None, frames: dict
+                          ) -> tuple[pd.DataFrame | None, list]:
+    """Track B's lists for the demo players and chosen models, anonymized, with reason_text; notes.
+
+    `ids` maps the demo players' raw IDs to anonymized ones; `frames` holds the
+    player tables and games already built. A because_item_id the player does not
+    own, or that has no name in games, is set to null (the generic sentence is
+    shown instead). An owned game in a list is not removed: the contract check
+    fails the export, because the list itself is wrong.
+    """
+    if models is None:
+        return None, [f'no {CHOSEN_MODELS}: models and recommendations are empty']
+    if not (run_dir / RECOMMENDATIONS).is_dir():
+        return None, [f'no {RECOMMENDATIONS}/: recommendations is empty']
+    notes = []
+    recs = read_source(run_dir, RECOMMENDATIONS, set(ids))
+    chosen = set(models['model'])
+    other = sorted(set(recs['model']) - chosen)
+    if other:
+        notes.append(f'left out lists of models not in {CHOSEN_MODELS}: {", ".join(other)}')
+    recs = recs[recs['model'].isin(chosen) & (recs['rank'] <= TOP_K)].copy()
+    recs['user_id'] = recs['user_id'].map(ids)
+    recs = recs.astype({'rank': 'int64', 'score': 'float64'})
+
+    games = frames['games'].set_index('item_id')
+    names = games['name'].dropna()
+    library = frames['player_library']
+    owned = pd.MultiIndex.from_frame(library[['user_id', 'item_id']])
+    pointer = recs['because_item_id'].notna()
+    good = (pd.MultiIndex.from_arrays([recs['user_id'], recs['because_item_id']]).isin(owned)
+            & recs['because_item_id'].isin(names.index) & recs['reason_type'].isin(BECAUSE_REASONS))
+    bad = pointer & ~good
+    if bad.any():
+        notes.append(f'set {int(bad.sum())} because_item_id values to null (not owned, unnamed, or not an ALS '
+                     'reason); those rows get the generic sentence')
+    recs['because_item_id'] = recs['because_item_id'].where(good, None)
+    recs['reason_text'] = reason_texts(recs, names, main_genres(frames['player_genres']))
+
+    players = len(ids)
+    for model, default in zip(models['model'], models['is_default']):
+        covered = recs.loc[recs['model'] == model, 'user_id'].nunique()
+        if covered < players:
+            notes.append(f'{model}: {players - covered} of {players} demo players have no list '
+                         + ('(the default model: nothing to fall back to)' if default
+                            else '(the app shows the default model instead)'))
+    return recs.sort_values(['user_id', 'model', 'rank'], ignore_index=True), notes
+
+
+def metrics_table(run_dir: Path, run_id: str, models: pd.DataFrame | None = None) -> tuple[pd.DataFrame, list]:
+    """One row per (model, split, answer set, group, K) from the harness results; notes on what was skipped.
+
+    With `models` (from chosen_models.json), only <model>__<split>.json of those
+    models, validation and test; without, every result in evaluation/ (older runs).
+    """
     rows, notes = [], []
-    for path in sorted((run_dir / EVALUATION).glob('*.json')):
+    if models is None:
+        paths = sorted((run_dir / EVALUATION).glob('*.json'))
+    else:
+        paths = []
+        for model in models['model']:
+            for split in SPLITS:
+                path = run_dir / EVALUATION / f'{model}__{split}.json'
+                if path.is_file():
+                    paths.append(path)
+                else:
+                    notes.append(f'no {EVALUATION}/{path.name}: metrics has no {split} rows for {model}')
+    for path in paths:
         result = json.loads(path.read_text(encoding='utf-8'))
         if not result.get('split_on_merged_ids'):
             notes.append(f'skipped {path.name}: the harness marks it not reportable (split before twins were merged)')
@@ -262,13 +393,17 @@ def export_run(run_dir, out_dir=DEFAULT_OUT, players_per_tier: int | None = DEFA
 
     tiers = read_source(run_dir, 'features/user_tiers')
     players = demo_players(tiers, players_per_tier, seed)
-    frames = player_tables(run_dir, players, anonymizer(players['user_id'], salt))
+    ids = anonymizer(players['user_id'], salt)
+    frames = player_tables(run_dir, players, ids)
     frames['games'] = games_table(run_dir)
-    frames['metrics'], notes = metrics_table(run_dir, settings['run_id'])
+    frames['models'] = read_chosen_models(run_dir, settings['run_id'])
+    frames['recommendations'], notes = recommendations_table(run_dir, ids, frames['models'], frames)
+    frames['metrics'], metric_notes = metrics_table(run_dir, settings['run_id'], frames['models'])
+    notes += metric_notes
     frames['run_settings'] = run_settings_table(settings, players_per_tier, exported_at)
     if frames['metrics'].empty:
         notes.append(f'no harness results in {EVALUATION}/: metrics is empty')
-    notes.append('recommendations and bundles are empty until the models produce them')
+    notes.append('bundles is empty until the bundle builder produces it')
 
     tables = {name: to_arrow(name, frames.get(name)) for name in TABLES}
     problems = [p for found in validate_tables(tables).values() for p in found]
@@ -296,7 +431,8 @@ EPILOG = f"""\
 steps:
   1. Copy the finished run folder (e.g. data/raw/cleaned_data/<run_id>/) to this
      machine. It needs reports/, games/ and features/ (cleaning steps 1-3);
-     evaluation/ is optional and fills the metrics table.
+     models/ (chosen_models.json, recommendations/) and evaluation/ are
+     optional and fill the models, recommendations and metrics tables.
   2. From the repository root:
        python -m app.export <run_folder> --out {DEFAULT_OUT.as_posix()}
   3. Start the app on the export:
