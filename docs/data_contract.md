@@ -341,7 +341,9 @@ When the tables are checked together (`validate_folder`):
 from a fixed seed: 200 made-up players and 300 made-up games, with the five
 models and labels of `chosen_models.json` (the blend is the default) and
 metrics for validation and test. As with the real models, players without a
-liked game have no ALS lists. Its `run_settings` has
+liked game have no ALS lists. Bundles come from the ALS + gem boost lists, as the
+bundle step's input (`models/als_gem/bundle_candidates`) does, so those players have
+no bundles either. Its `run_settings` has
 mode `mock` and popularity band edges 5 and 25 (scaled to 200 players). The files are committed so
 the app runs right after a clone. A test fails if they no longer match the
 generator; rerun the script after changing it.

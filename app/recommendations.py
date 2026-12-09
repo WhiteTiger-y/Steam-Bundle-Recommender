@@ -85,7 +85,7 @@ def genre_note(model: str, player_genres: pd.DataFrame, user_id: str) -> str | N
     return NO_GENRE_PROFILE
 
 
-def _genres_text(genres) -> str:
+def genres_text(genres) -> str:
     if genres is None or isinstance(genres, float) or len(genres) == 0:
         return '–'
     return ', '.join(str(g) for g in genres)
@@ -105,7 +105,7 @@ def list_table(rows: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
         'Rank': joined['rank'].astype(int).to_list(),
         'Game': [display_name(n, i) for n, i in zip(joined['name'], joined['item_id'])],
         'Hidden gem': (joined['reason_type'] == 'hidden_gem').to_list(),
-        'Genres': [_genres_text(g) for g in joined['genres_clean']],
+        'Genres': [genres_text(g) for g in joined['genres_clean']],
         'Price': prices.astype(float).to_list(),
         'Why': joined['reason_text'].to_list(),
     }, columns=TABLE_COLUMNS)

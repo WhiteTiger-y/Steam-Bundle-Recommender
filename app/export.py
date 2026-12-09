@@ -403,6 +403,11 @@ def export_run(run_dir, out_dir=DEFAULT_OUT, players_per_tier: int | None = DEFA
     frames['run_settings'] = run_settings_table(settings, players_per_tier, exported_at)
     if frames['metrics'].empty:
         notes.append(f'no harness results in {EVALUATION}/: metrics is empty')
+    # TODO(bundles, Track A / Ken): read the bundle step's output once its folder and format are agreed
+    # (asked Dec 8: folder under <run>/models/, raw user_id, one row per bundle or per bundle game,
+    # reason_type + because_item_id per game). Keep only demo players and models in `models`, anonymize
+    # with `ids`, build reasons with reason_texts() like recommendations_table, and keep writing an empty
+    # table with this note when the folder is missing (older runs).
     notes.append('bundles is empty until the bundle builder produces it')
 
     tables = {name: to_arrow(name, frames.get(name)) for name in TABLES}
