@@ -129,8 +129,8 @@ if __name__ == "__main__":
 #   `because_item_id`;
 # - popularity: `popular`.
 #
-# `bundle_reason` (one line per bundle from an FP-Growth rule) stays empty
-# until the co-ownership rules exist.
+# `bundle_reason` (one line per bundle from an FP-Growth co-play rule) is left
+# empty here and filled by `08_bundle_rules`.
 
 # %%
 if __name__ == "__main__":
