@@ -39,7 +39,7 @@ POP, GENRE, ALS, ALS_GEM, BLEND = MODELS = (
 LABELS = {POP: 'Popular', GENRE: 'Popular in your genre', ALS: 'ALS', ALS_GEM: 'ALS + gem boost',
           BLEND: 'Blend (final)'}
 DEFAULT_MODEL = BLEND
-BUNDLE_MODEL = BLEND
+BUNDLE_MODEL = ALS_GEM  # Track A builds bundles from <run>/models/als_gem/bundle_candidates
 GEM_BONUS = 0.15   # mock gem boost: added to the score of games outside the popular band
 BLEND_K = 10       # mock blend: the ALS part weighs n / (n + BLEND_K) for n liked games
 BUDGETS = ((0.0, 20.0), (20.0, 40.0), (40.0, 80.0))
@@ -347,7 +347,7 @@ def make_tables(seed=SEED) -> dict:
         'games': games,
         'models': make_models(),
         'recommendations': recs,
-        'bundles': make_bundles(rng, recs, games),
+        'bundles': make_bundles(np.random.default_rng([seed, 1]), recs, games),  # own stream: bundle changes leave the rest alone
         'metrics': make_metrics(rng, profile),
         'run_settings': make_run_settings(),
     }
