@@ -1,8 +1,7 @@
 """The "Use a Steam account" box on the Library page.
 
-It needs the live model folder (app/live_model.py), the run it was made from to
-be the one the app shows, the project's full requirements, and a Steam Web API
-key in STEAM_API_KEY. With mock data the box is not shown: the games are made up.
+It needs the live model folder (app/live_model.py), a matching historical run or a verified 2026 package,
+the project's full requirements, and a Steam Web API key in STEAM_API_KEY. With mock data the box is not shown: the games are made up.
 """
 import streamlit as st
 
@@ -23,7 +22,11 @@ def _setup_problem(run: RunSettings) -> str | None:
     if not settings.is_file():
         return (f'The model files are not in `{live_dir()}`. Create them from the finished run: '
                 '`python -m app.live_model <run folder>`.')
-    if _model(str(live_dir()), settings.stat().st_mtime).settings['run_id'] != run.run_id:
+    try:
+        meta = _model(str(live_dir()), settings.stat().st_mtime).settings
+    except (OSError, KeyError, ValueError):
+        return 'The live model package is incomplete or inconsistent. Rebuild it before looking up a player.'
+    if meta.get('dataset') != '2026' and meta['run_id'] != run.run_id:
         return 'The model files come from another run than the data shown. Create them again from the same run.'
     if not steam_api_key():
         return (f'Set `{API_KEY_ENV}` in the terminal before starting the app. Get a key at '
@@ -46,6 +49,8 @@ def steam_account_panel(run: RunSettings) -> None:
         if problem:
             st.info(problem)
             return
+        meta = _model(str(live_dir()), (live_dir() / live_model.SETTINGS).stat().st_mtime).settings
+        st.caption(f"Live model · {meta.get('dataset', '2016')} · {meta['run_id']}")
         with st.form('steam_account', border=False):
             entry, button = st.columns([4, 1], vertical_alignment='bottom')
             text = entry.text_input('Steam ID, profile name or profile link', placeholder='e.g. 7656119...')
@@ -53,6 +58,7 @@ def steam_account_panel(run: RunSettings) -> None:
         st.caption('Use your own account, or one whose owner agreed. "Game details" must be Public in the Steam '
                    'privacy settings. The library stays in this browser session and is not saved.')
         if submitted:
+            _remove()
             try:
                 from app import live  # needs the full requirements.txt (the models import PySpark)
             except ImportError:

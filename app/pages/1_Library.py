@@ -113,7 +113,7 @@ else:
                                'Image': st.column_config.ImageColumn('', width='small'),
                                'Hours': st.column_config.NumberColumn(format='%.1f', help='Empty when unknown.'),
                                'Price': st.column_config.NumberColumn(
-                                   format='$%.2f', help='2017-18 store list price (USD); empty when unknown.')})
+                                   format='$%.2f', help='Catalog price; empty when unknown.')})
 
     a, b = side.columns(2)
     a.metric('Owned games', f'{s["owned_games"]:,}')
@@ -123,7 +123,7 @@ else:
              help='Unplayed games as a share of owned games.')
     value, value_note = backlog_value_text(s)
     side.metric('Backlog value', value,
-                help='Sum of the list prices of the unplayed games (2017-18 USD), not what the player paid.')
+                help='Sum of the catalog prices of unplayed games, not what the player paid.')
     if value_note:
         side.caption(value_note)
     if s['unknown_games']:

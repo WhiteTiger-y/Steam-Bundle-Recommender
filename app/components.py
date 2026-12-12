@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from app.backlog import genre_scores
-from app.data import choose_player, chosen_player, load_or_stop, player_label, run_settings_or_stop
+from app.data import using_2026, choose_player, chosen_player, load_or_stop, player_label, run_settings_or_stop
 from app.players import find_player, random_player
 
 FEATURED_PAGE = 'pages/0_Featured.py'
@@ -41,6 +41,8 @@ def player_bar() -> pd.Series | None:
             if not titles.empty:
                 history = '<br>Top games · ' + escape(' · '.join(titles))
         tier = row['user_tier'].replace('_', ' ')
+        if using_2026():
+            tier = '2026 live · ' + tier
         text.html(f'<div class="sb-player">Player <b>{escape(player_label(player_id))}</b> · {escape(tier)} · '
                   f'{int(row["library_owned_games"]):,} owned · '
                   f'{int(row["library_played_games"]):,} played · {int(row["library_unplayed_games"]):,} unplayed'

@@ -15,7 +15,7 @@ import streamlit as st  # noqa: E402
 
 from app import ui  # noqa: E402
 from app.components import player_or_stop, show_images  # noqa: E402
-from app.data import load_or_stop  # noqa: E402
+from app.data import using_2026, load_or_stop  # noqa: E402
 from app.recommendations import (TOP_N, fallback_message, gem_count, genre_note, list_to_show,  # noqa: E402
                                  model_choices, tier_note)
 
@@ -58,5 +58,9 @@ if len(shown.rows) < TOP_N:
     st.caption(f'This list has {len(shown.rows)} games, fewer than the usual {TOP_N}.')
 
 st.html(ui.game_rows(ui.recommended_games(shown.rows, load_or_stop('games')), show_images()))
-st.caption('Owned games are never recommended. Prices are 2017-18 store list prices (USD). Popularity means play counts among the players in our data '
+if using_2026():
+    st.caption('2026 library sample · December catalog prices may include sales. '
+               'Bundle discounts are simulated using historical data.')
+else:
+    st.caption('Owned games are never recommended. Prices are 2017-18 store list prices (USD). Popularity means play counts among the players in our data '
            '(2016), not Steam overall.')

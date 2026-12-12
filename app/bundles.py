@@ -39,7 +39,9 @@ def bundle_choices(models: pd.DataFrame, bundles: pd.DataFrame) -> ModelChoices 
     known = [m for m in every.names if m in present] if every else []
     names = known + sorted(present - set(known))
     labels = {m: (every.labels[m] if every and m in every.labels else m) for m in names}
-    if PREFERRED_BUNDLE_MODEL in present:
+    if 'als_2026_discovery' in present:
+        default = 'als_2026_discovery'
+    elif PREFERRED_BUNDLE_MODEL in present:
         default = PREFERRED_BUNDLE_MODEL
     else:
         default = every.default if every and every.default in present else names[0]

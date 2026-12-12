@@ -38,10 +38,17 @@ def live_account():
     return st.session_state.get(LIVE_KEY)
 
 
+def using_2026() -> bool:
+    account = live_account()
+    return bool(account and account.dataset == '2026' and chosen_player() == account.user_id)
+
+
 def with_live(name: str, table: pd.DataFrame) -> pd.DataFrame:
     """``table`` plus this session's Steam account rows, if there are any."""
     account = live_account()
     rows = account.tables.get(name) if account else None
+    if account and account.dataset == '2026' and name != 'player_profile':
+        return rows if using_2026() and rows is not None else table
     if rows is None or rows.empty:
         return table
     if name == 'games':

@@ -12,6 +12,7 @@ per game, prices, the co-play rules and the settings. No player IDs. It stays
 under data/, which Git ignores. Needs pandas and pyarrow; no Spark or Java.
 """
 import argparse
+import hashlib
 import json
 import sys
 from dataclasses import dataclass
@@ -102,10 +103,18 @@ def build(run_dir, out_dir) -> dict:
 
 def load(folder) -> LiveModel:
     folder = Path(folder)
+    settings = json.loads((folder / SETTINGS).read_text(encoding='utf-8'))
+    if settings.get('dataset') == '2026':
+        if not settings['run_id'].startswith('2026-') or settings['als']['option'] != 'log_hours':
+            raise ValueError('Invalid 2026 model settings')
+        for table in TABLES:
+            actual = hashlib.sha256((folder / f'{table}.parquet').read_bytes()).hexdigest()
+            if actual != settings['files'][table]:
+                raise ValueError(f'Unexpected 2026 table: {table}')
     t = {table: pd.read_parquet(folder / f'{table}.parquet') for table in TABLES}
     factors = t['item_factors']
     t['signals']['game_minutes'] = t['signals']['game_minutes'].map(np.asarray)
-    return LiveModel(settings=json.loads((folder / SETTINGS).read_text(encoding='utf-8')),
+    return LiveModel(settings=settings,
                      item_ids=factors['item_id'].astype(str).to_numpy(dtype=object),
                      item_vecs=np.vstack(factors['features']).astype(np.float32),
                      **{table: t[table] for table in TABLES if table != 'item_factors'})

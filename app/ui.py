@@ -51,11 +51,19 @@ def display_reasons(rows: pd.DataFrame, games: pd.DataFrame) -> list:
     return reasons
 
 
+def display_genres(table, ids, games):
+    if 'release_year' in games:
+        years = games.set_index('item_id').release_year
+        table['Genres'] = [f'{year} · {genre}' if pd.notna(year) else genre
+                           for year, genre in zip(ids.map(years), table['Genres'])]
+
+
 def bundle_games(bundle: pd.DataFrame, games: pd.DataFrame) -> list:
     """One bundle's games in position order (app.bundles.bundle_table, plus the item IDs)."""
     bundle = bundle.sort_values('position', kind='stable')
     ids = bundle['item_id']
     table = bundle_table(bundle, games).assign(Why=display_reasons(bundle, games))
+    display_genres(table, ids, games)
     return [GameView(item_id=str(i), name=r['Game'], genres=r['Genres'], price=r['Price'], why=r['Why'],
                      anchor=bool(r['Anchor']), gem=bool(r['Hidden gem']))
             for i, r in zip(ids, table.to_dict('records'))]
@@ -64,6 +72,7 @@ def bundle_games(bundle: pd.DataFrame, games: pd.DataFrame) -> list:
 def recommended_games(rows: pd.DataFrame, games: pd.DataFrame) -> list:
     """A recommendation list in its order (app.recommendations.list_table, plus the item IDs)."""
     table = list_table(rows, games).assign(Why=display_reasons(rows, games))
+    display_genres(table, rows.item_id, games)
     return [GameView(item_id=str(i), name=r['Game'], genres=r['Genres'], price=r['Price'], why=r['Why'],
                      gem=bool(r['Hidden gem']), rank=int(r['Rank']))
             for i, r in zip(rows['item_id'], table.to_dict('records'))]

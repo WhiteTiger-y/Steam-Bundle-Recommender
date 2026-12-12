@@ -1,5 +1,9 @@
 # extra_data/
 
+For the catalog-backed Streamlit extension, see the [2016 and 2026 training comparison](../docs/model_training_2016_vs_2026.md).
+It includes reproduction commands and the launch settings. The original `als_2026.py`
+experiment is separate from the new serving package.
+
 A second, separate data set: **the same players' Steam libraries today**.
 
 The project's main data set is the 2016 UCSD snapshot. Every player in it has a

@@ -37,12 +37,14 @@ class LiveAccount:
     user_id: str     # anonymized, like every player in the app
     tables: dict     # contract table name -> rows for this account
     owned: int       # games in the Steam library
-    known: int       # of those, games in our data (2016)
+    known: int       # of those, games in the active catalog
     learned: int     # played games the ALS model could learn from
+
+    dataset: str = '2016'
 
     @property
     def message(self) -> str:
-        text = f'Loaded {self.owned:,} games; {self.known:,} are in our 2016 data.'
+        text = f'Loaded {self.owned:,} games; {self.known:,} match the {self.dataset} catalog.'
         if not self.learned:
             return text + ' None of the games played are in the model, so the picks are popularity only.'
         return text + f' The picks are based on {self.learned:,} played games.'
@@ -210,10 +212,12 @@ def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAcco
     library = known.groupby('game_group_id', as_index=False)['playtime_forever'].sum().rename(
         columns={'game_group_id': 'item_id', 'playtime_forever': 'playtime_min'})
     owned = set(library['item_id'])
-    ratings = library_ratings(library, model.signals, 'preference_weight', s['config'])
+    modern = s.get('dataset') == '2026'
+    ratings = library_ratings(library, model.signals, s['als'].get('option', 'preference_weight'), s['config'])
     genres, main_genre = genre_rows(model, ratings)
-    lists = player_lists(model, ratings, owned, len(ratings), main_genre)
     learned = int(ratings['item_id'].isin(set(model.item_ids)).sum())
+
+    lists = player_lists(model, ratings, owned, learned if modern else len(ratings), main_genre)
 
     # --- recommendations and bundles, with reasons
     liked = ratings[['item_id']].assign(user_id=user_id)
@@ -243,8 +247,11 @@ def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAcco
         columns={'playtime_forever': 'playtime_min'})], ignore_index=True)
     label = dict(zip(ratings['item_id'], np.where(ratings['rating'] > s['config']['preference_weights'][
         'played_low_evidence'], 'inferred_like', 'unknown')))
+    if modern:
+        # Log hours are confidence weights, not a binary preference label.
+        label = {}
     shelf = minutes.assign(user_id=user_id, play_status=np.where(minutes['playtime_min'] > 0, 'played', 'unplayed'),
-                           preference_label=minutes['item_id'].map(label).fillna('unknown'))
+                           preference_label=minutes['item_id'].map(label).astype('string').fillna('unknown'))
     n_played = int((minutes['playtime_min'] > 0).sum())
     profile = pd.DataFrame([{
         'user_id': user_id, 'user_tier': tier_of(len(minutes), n_played, s['config']['user_tier_edges']),
@@ -257,6 +264,15 @@ def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAcco
         'can_anchor': False} for i, n in zip(new['item_id'], new['item_name'])])
 
     tables = {}
+    if modern:
+        visible = owned | set(recs.item_id) | set(bundle_rows.get('item_id', []))
+        known_games = model.games[model.games.item_id.isin(visible)]
+        unknown_games = pd.concat([known_games, unknown_games], ignore_index=True)
+        labels = {'popularity': 'Popular', 'genre': 'Popular in your genre', 'als': 'ALS',
+                  'als_gem': 'ALS + discovery', 'blend': 'Blend'}
+        tables['models'] = pd.DataFrame([
+            dict(model=s['models'][key], label=label, is_default=key == 'blend', position=i)
+            for i, (key, label) in enumerate(labels.items(), 1)])
     for name, frame in {'player_profile': profile, 'player_library': shelf, 'player_genres': genres.assign(user_id=user_id),
                         'recommendations': recs, 'bundles': bundle_rows, 'games': unknown_games}.items():
         table = to_arrow(name, frame)
@@ -264,4 +280,8 @@ def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAcco
         if problems:
             raise ValueError(f'Live {name} rows break the data contract: {problems}')
         tables[name] = to_frame(table)
-    return LiveAccount(user_id, tables, owned=len(minutes), known=len(library), learned=learned)
+        if modern and name == 'games':
+            years = known_games.set_index('item_id').release.dt.year
+            tables[name]['release_year'] = tables[name].item_id.map(years).astype('Int64')
+    return LiveAccount(user_id, tables, owned=len(minutes), known=len(library), learned=learned,
+                       dataset=s.get('dataset', '2016'))

@@ -19,7 +19,7 @@ import streamlit as st  # noqa: E402
 from app import ui  # noqa: E402
 from app.bundles import (DISCOUNT_NOTE, bundle_choices, bundles_to_show, fallback_message, summarize)  # noqa: E402
 from app.components import RECS_PAGE, player_or_stop, show_images  # noqa: E402
-from app.data import load_or_stop  # noqa: E402
+from app.data import using_2026, load_or_stop  # noqa: E402
 
 MODEL_KEY = 'bundles_model'
 
@@ -75,5 +75,9 @@ for bundle in matches:
 
 st.caption('Each bundle starts with a popular anchor. Discovery picks fall outside the most-played group. '
            'All games are new to this library.')
-st.caption(f'The discount is {DISCOUNT_NOTE}. Prices are 2017-18 store list prices in USD, not what players paid. '
+if using_2026():
+    st.caption('2026 library sample · December catalog prices may include sales. '
+               'Bundle discounts are simulated using historical data.')
+else:
+    st.caption(f'The discount is {DISCOUNT_NOTE}. Prices are 2017-18 store list prices in USD, not what players paid. '
            'Popularity means play counts among the players in our data (2016), not Steam overall.')

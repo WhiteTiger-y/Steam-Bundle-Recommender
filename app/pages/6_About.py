@@ -28,7 +28,9 @@ The budget comes from historical list prices in the library, with a typical budg
 than three paid games. The displayed discount is estimated from historical bundles.
 
 #### About the data
-Play data is from 2016 and store prices are from 2017-18, so this is not the current Steam store.
+The comparison and demo profiles use 2016 play history and 2017–18 prices. The optional 2026 live model
+uses public libraries and the [FronkonGames catalog](https://huggingface.co/datasets/FronkonGames/steam-games-dataset).
+Catalog prices are snapshots. Bundle discounts are simulated.
 Players are shown by anonymized ID only. Game images load from Steam's public image server.
 This is a student project, not affiliated with Valve or Steam.
 ''')
