@@ -1,4 +1,4 @@
-"""Bundles page logic without Streamlit: which models have bundles, the player's bundles with the fallback to
+"""Bundle Recommendations page logic without Streamlit: which models have bundles, the player's bundles with the fallback to
 another model, one bundle's games table, and its price and budget summary. The Bundles page calls these;
 tests/test_app_bundles.py tests them.
 

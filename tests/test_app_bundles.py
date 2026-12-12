@@ -2,7 +2,7 @@
 
 The bundles table has one row per bundle game (Track A's format, docs/data_contract.md).
 """
-import json
+from html import escape
 
 import pandas as pd
 import pyarrow as pa
@@ -250,11 +250,20 @@ def texts(elements):
     return ' '.join(e.value for e in elements)
 
 
+def html(at):
+    """The text of every st.html block on the page."""
+    return ' '.join(h.proto.body for h in at.get('html'))
+
+
+def cards(at):
+    return html(at).count('class="sb-card"')
+
+
 def test_page_without_a_player_asks_for_one():
     at = run_page()
     assert not at.exception
     assert 'No player chosen' in texts(at.info)
-    assert not at.dataframe
+    assert not cards(at)
 
 
 def test_page_for_an_unknown_player():
@@ -271,21 +280,16 @@ def test_page_shows_one_card_per_gem_bundle(tables):
     picker = at.selectbox[0]
     assert picker.value == ALS_GEM and picker.options == [LABELS[POP], LABELS[ALS_GEM]]
     assert f'{len(expected)} bundle' in texts(at.markdown) and f'from {LABELS[ALS_GEM]}' in texts(at.markdown)
-    assert len(at.dataframe) == len(expected)
-    first = at.dataframe[0].value
-    assert list(first.columns) == TABLE_COLUMNS and len(first) == len(expected[0])
-    assert first['Anchor'].tolist()[0] and pd.api.types.is_float_dtype(first['Price'])
-    column = json.loads(at.dataframe[0].proto.columns)
-    assert column['Price']['type_config'] == {'type': 'number', 'format': '$%.2f'}
-    assert column['Hidden gem']['label'] == '💎 Gem' and column['Hidden gem']['type_config']['type'] == 'checkbox'
-    assert column['Anchor']['label'] == '⭐ Anchor' and column['Anchor']['type_config']['type'] == 'checkbox'
-    summary = summarize(expected[0], tables['games'])
-    metrics = {m.label: m.value for m in at.metric[:3]}
-    assert metrics == {'List total': money(summary.list_total), 'Bundle price': money(summary.bundle_price),
-                       'You save': money(summary.saving)}
-    assert markdown_safe(f'{discount_text(summary)} ({DISCOUNT_NOTE})') in texts(at.markdown)
-    assert markdown_safe(budget_text(summary)) in texts(at.markdown)
-    assert budget_source_text(summary) in texts(at.caption)
+    assert cards(at) == len(expected)
+    page = html(at)
+    assert page.count('class="sb-row"') == sum(len(b) for b in expected)
+    assert page.count('sb-anchor"') == len(expected)  # one anchor per bundle
+    for bundle in expected:
+        summary = summarize(bundle, tables['games'])
+        assert f'{summary.discount:.0%}' in page and f'${summary.bundle_price:,.2f}' in page
+        assert f'${summary.list_total:,.2f}' in page and f'You save {money(summary.saving)}' in page
+        assert budget_text(summary).split(' ', 1)[1] in page and budget_source_text(summary) in page
+    assert DISCOUNT_NOTE in texts(at.caption)
     assert not at.info and not at.warning
 
 
@@ -295,12 +299,11 @@ def test_page_shows_the_bundle_reason_only_when_there_is_one(tables):
     with_reason = gem.groupby('user_id')['bundle_reason'].agg(lambda s: s.notna().any())
     at = run_page(with_reason[with_reason].index[0])
     assert not at.exception
-    reasons = [m.value for m in at.markdown if m.value.startswith('🤝')]
     shown = gem[gem['user_id'] == with_reason[with_reason].index[0]].drop_duplicates('bundle_rank')
-    assert len(reasons) == shown['bundle_reason'].notna().sum() >= 1
-    assert reasons[0] == f'🤝 {markdown_safe(shown["bundle_reason"].dropna().iat[0])}'
+    assert html(at).count('Why these go together') == shown['bundle_reason'].notna().sum() >= 1
+    assert escape(shown['bundle_reason'].dropna().iat[0]) in html(at)
     at = run_page(with_reason[~with_reason].index[0])
-    assert not at.exception and not [m for m in at.markdown if m.value.startswith('🤝')]
+    assert not at.exception and 'Why these go together' not in html(at)
 
 
 def test_page_shows_a_widened_budget(tables):
@@ -308,7 +311,7 @@ def test_page_shows_a_widened_budget(tables):
     widened = bundles.loc[(bundles['model'] == ALS_GEM) & bundles['budget_widened'], 'user_id'].iat[0]
     at = run_page(widened)
     assert not at.exception
-    assert 'Budget widened to find a bundle' in texts(at.markdown)
+    assert 'udget w' in html(at) and 'widened' in html(at)
 
 
 @pytest.mark.parametrize('tier', ['no_games', 'unplayed_library', 'cold'])
@@ -317,14 +320,14 @@ def test_page_falls_back_to_popularity_without_an_als_list(tables, tier):
     assert not at.exception
     assert at.selectbox[0].value == ALS_GEM
     assert 'needs at least one game the player liked in training' in texts(at.info)
-    assert f'from {LABELS[POP]}' in texts(at.markdown) and at.dataframe
+    assert f'from {LABELS[POP]}' in texts(at.markdown) and cards(at)
 
 
 def test_page_for_a_player_without_bundles(tables):
     at = run_page(players_with(tables, gem=False, pop=False)[0])
     assert not at.exception
     assert 'No bundles for this player' in texts(at.warning)
-    assert not at.dataframe
+    assert not cards(at)
 
 
 def test_page_picker_switches_to_popularity(tables):
@@ -351,7 +354,7 @@ def test_page_falls_back_with_a_neutral_note_when_the_list_exists(tmp_path, monk
     at = run_page(user_id)
     assert not at.exception
     assert 'has no bundles for this player, so these come from' in texts(at.info)
-    assert f'from {LABELS[POP]}' in texts(at.markdown) and at.dataframe
+    assert f'from {LABELS[POP]}' in texts(at.markdown) and cards(at)
 
 
 def test_page_before_bundles_exist(tmp_path, monkeypatch, tables):
@@ -359,11 +362,21 @@ def test_page_before_bundles_exist(tmp_path, monkeypatch, tables):
     at = run_page(players_with(tables, gem=True, pop=True)[0])
     assert not at.exception
     assert 'Bundles not produced yet' in texts(at.info)
-    assert not at.dataframe and not at.selectbox
+    assert not cards(at) and not at.selectbox
 
 
 def test_page_without_models_uses_model_names(tmp_path, monkeypatch, tables):
     write_with(tmp_path, monkeypatch, models=tables['models'].iloc[0:0])
     at = run_page(players_with(tables, gem=True, pop=True)[0])
     assert not at.exception
-    assert f'from {ALS_GEM}' in texts(at.markdown) and at.dataframe
+    assert f'from {ALS_GEM}' in texts(at.markdown) and cards(at)
+
+
+def test_price_limit_filters_without_changing_estimated_budget(tables):
+    at = run_page(players_with(tables, gem=True, pop=True, tier='warm')[0])
+    original = cards(at)
+    maximum = at.slider[0].value
+    at.slider[0].set_value(0).run()
+    assert not at.exception and not cards(at) and 'Raise it' in texts(at.info)
+    at.slider[0].set_value(maximum).run()
+    assert not at.exception and cards(at) == original > 0

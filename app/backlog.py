@@ -1,5 +1,5 @@
-"""Backlog profile logic without Streamlit: a player's library joined to games, the backlog summary
-and the genre scores. The Backlog profile page calls these; tests/test_app_backlog.py tests them.
+"""Library and backlog logic without Streamlit: a player's library joined to games, the backlog summary
+and the genre scores. The Library page calls these; tests/test_app_backlog.py tests them.
 """
 import pandas as pd
 
@@ -55,16 +55,43 @@ def backlog_summary(games: pd.DataFrame) -> dict:
     }
 
 
-def unplayed_table(games: pd.DataFrame) -> pd.DataFrame:
-    """The unplayed games for display: Game, Genres (comma-separated), Price (float; NaN when unknown).
+def backlog_value_text(summary: dict) -> tuple[str, str | None]:
+    """The backlog value to show and a note explaining it, from ``backlog_summary``.
 
-    Price stays numeric so the table sorts by it; the page formats it.
+    A sum of zero has different causes, so they read differently: nothing is
+    unplayed ('–'), no unplayed game has a known price ('Unknown'), or the
+    ones with a known price are all free ('$0.00').
     """
-    rows = games[games['play_status'] == 'unplayed']
+    unplayed, unpriced = summary['unplayed_games'], summary['unpriced_unplayed']
+    if not unplayed:
+        return '–', 'No unplayed games.'
+    if unpriced == unplayed:
+        return 'Unknown', 'No price data for the unplayed games.'
+    notes = []
+    if summary['backlog_value'] == 0:
+        notes.append('The unplayed games with a known price are all free.')
+    if unpriced:
+        notes.append(f'{unpriced} unplayed {"game has" if unpriced == 1 else "games have"} no known price and '
+                     f'{"is" if unpriced == 1 else "are"} left out.')
+    return f'${summary["backlog_value"]:,.2f}', ' '.join(notes) or None
+
+
+STATUS_FILTERS = ('All', 'Unplayed', 'Played')
+
+
+def library_table(games: pd.DataFrame, status: str = 'All') -> pd.DataFrame:
+    """Owned games for display: item_id, Game, Status, Hours, Price, Genres; ``status`` is a STATUS_FILTERS value.
+
+    Hours and Price stay numeric (NaN when unknown) so the table sorts by them; the page formats them.
+    """
+    rows = games if status == 'All' else games[games['play_status'] == status.lower()]
     return pd.DataFrame({
+        'item_id': rows['item_id'].to_list(),
         'Game': rows['name'].to_list(),
-        'Genres': [', '.join(g) if len(g) else '–' for g in rows['genres']],
+        'Status': rows['play_status'].str.capitalize().to_list(),
+        'Hours': (rows['playtime_min'].astype('float64') / 60).to_list(),
         'Price': rows['list_price'].astype(float).to_list(),
+        'Genres': [', '.join(g) if len(g) else '–' for g in rows['genres']],
     })
 
 

@@ -21,6 +21,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MOCK_DATA_DIR = ROOT / 'app' / 'mock_data'
 DATA_DIR_ENV = 'STEAM_APP_DATA_DIR'
+LIVE_DIR_ENV = 'STEAM_APP_LIVE_DIR'
+DEFAULT_LIVE_DIR = Path('data/app_live')   # written by python -m app.live_model
+API_KEY_ENV = 'STEAM_API_KEY'
 USER_ID_SALT_ENV = 'STEAM_APP_USER_ID_SALT'
 DEFAULT_USER_ID_SALT = 'steam-bundle-recommender-v1'
 
@@ -32,6 +35,17 @@ def data_dir() -> Path:
         return MOCK_DATA_DIR
     path = Path(value).expanduser()
     return path if path.is_absolute() else ROOT / path
+
+
+def live_dir() -> Path:
+    """The folder with the model for looking up a Steam account (app/live_model.py); it may not exist."""
+    path = Path(os.environ.get(LIVE_DIR_ENV, '').strip() or DEFAULT_LIVE_DIR).expanduser()
+    return path if path.is_absolute() else ROOT / path
+
+
+def steam_api_key() -> str:
+    """The Steam Web API key, from the environment only; '' when it is not set. Never show or save it."""
+    return os.environ.get(API_KEY_ENV, '').strip()
 
 
 def using_mock_data() -> bool:

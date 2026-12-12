@@ -1,6 +1,6 @@
 """Recommendations logic (app/recommendations.py) on small frames and the mock data, and the Recommendations
 page in Streamlit's AppTest."""
-import json
+from html import escape
 
 import pandas as pd
 import pyarrow as pa
@@ -179,6 +179,16 @@ def texts(elements):
     return ' '.join(e.value for e in elements)
 
 
+def html(at):
+    """The text of every st.html block on the page."""
+    return ' '.join(h.proto.body for h in at.get('html'))
+
+
+def listed(at):
+    """Games shown as store rows."""
+    return html(at).count('class="sb-row"')
+
+
 def test_page_without_a_player_asks_for_one():
     at = run_page()
     assert not at.exception
@@ -199,11 +209,7 @@ def test_page_shows_the_default_model_first(tables, choices):
     picker = at.selectbox[0]
     assert picker.value == choices.default
     assert picker.options == [choices.labels[m] for m in choices.names]
-    table = at.dataframe[0].value
-    assert list(table.columns) == TABLE_COLUMNS and len(table) == TOP_N
-    assert pd.api.types.is_float_dtype(table['Price'])
-    price = json.loads(at.dataframe[0].proto.columns)['Price']
-    assert price['type_config'] == {'type': 'number', 'format': '$%.2f'}
+    assert listed(at) == TOP_N
     assert 'Top 20 from Blend (final)' in texts(at.markdown)
     assert not at.info
 
@@ -218,7 +224,9 @@ def test_page_switches_model(tables, choices):
     assert not at.info
     expected = list_table(list_to_show(tables['recommendations'], user_id, als, choices.default).rows,
                           tables['games'])
-    assert at.dataframe[0].value['Game'].tolist() == expected['Game'].tolist()
+    shown = html(at)
+    places = [shown.index(f'<div class="sb-name">{escape(name)}') for name in expected['Game']]
+    assert places == sorted(places) and listed(at) == len(expected)
 
 
 def test_page_falls_back_when_the_model_has_no_list(tables, choices):
@@ -229,7 +237,7 @@ def test_page_falls_back_when_the_model_has_no_list(tables, choices):
     assert not at.exception
     assert 'has no list for this player' in texts(at.info)
     assert 'Top 20 from Blend (final)' in texts(at.markdown)
-    assert len(at.dataframe[0].value) == TOP_N
+    assert listed(at) == TOP_N
 
 
 @pytest.mark.parametrize('tier', ['no_games', 'unplayed_library'])
@@ -237,7 +245,7 @@ def test_page_says_popularity_only(tables, tier):
     at = run_page(player_of_tier(tables, tier))
     assert not at.exception
     assert 'popularity only' in texts(at.caption)
-    assert len(at.dataframe[0].value) == TOP_N
+    assert listed(at) == TOP_N
 
 
 @pytest.fixture
@@ -254,7 +262,7 @@ def test_page_without_models(no_models, tables):
     at = run_page(player_of_tier(tables, 'warm'))
     assert not at.exception
     assert 'no models' in texts(at.warning)
-    assert not at.dataframe
+    assert not listed(at)
 
 
 def select_model(at, choices, model):
@@ -271,16 +279,15 @@ def test_page_genre_list_with_a_genre_profile(tables, choices):
     at = select_model(run_page(player_of_tier(tables, 'warm')), choices, GENRE_MODEL)
     assert not at.exception
     assert NO_GENRE_PROFILE not in texts(at.caption)
-    assert len(at.dataframe[0].value) == TOP_N
+    assert listed(at) == TOP_N
 
 
-def test_page_gem_column_is_a_checkbox(tables, choices):
+def test_page_tags_hidden_gems(tables, choices):
     als = als_model(choices)
     user_id = player_of_tier(tables, 'warm', with_model=als)
     at = select_model(run_page(user_id), choices, als)
     assert not at.exception
-    gems = at.dataframe[0].value['Hidden gem']
-    assert gems.dtype == bool
-    column = json.loads(at.dataframe[0].proto.columns)['Hidden gem']
-    assert column['label'] == '💎 Gem' and column['type_config']['type'] == 'checkbox'
-    assert f'{int(gems.sum())} of 20 are hidden gems' in texts(at.caption)
+    rows = list_to_show(tables['recommendations'], user_id, als, choices.default).rows
+    gems = int((rows['reason_type'] == 'hidden_gem').sum())
+    assert gems and html(at).count('sb-gem"') == gems
+    assert f'{gems} of 20 are discovery picks' in texts(at.caption)

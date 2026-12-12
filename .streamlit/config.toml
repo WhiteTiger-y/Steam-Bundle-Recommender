@@ -1,0 +1,13 @@
+# Look of the demo app (app/): dark blue store colors. Read when Streamlit starts from the repository root.
+[theme]
+base = "dark"
+primaryColor = "#66c0f4"
+backgroundColor = "#1b2838"
+secondaryBackgroundColor = "#16202d"
+textColor = "#dfe6ed"
+linkColor = "#66c0f4"
+borderColor = "#34495e"
+font = "Arial, Helvetica, sans-serif"
+
+[client]
+toolbarMode = "minimal"

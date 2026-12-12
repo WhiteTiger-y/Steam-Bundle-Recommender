@@ -108,15 +108,30 @@ If PowerShell refuses to run the activate script (execution policy), skip it
 and call the venv's Python directly: `.venv\Scripts\python -m pip ...`,
 `.venv\Scripts\python -m streamlit run app/Home.py`.
 
-The app opens at http://localhost:8501. Start on **Player lookup**, pick a
-player, then use the links to **Backlog profile**, **Recommendations** and
-**Bundles**. **Model comparison** does not need a player.
+The app opens at http://localhost:8501 and looks like a game store, with a
+menu at the top:
+
+- **Store:** *Featured* (start page), *Bundle Recommendations* and
+  *Recommended Games* for the chosen player. Featured offers experienced, casual
+  and new player examples when available, plus **Random player** and **Choose player**.
+  The price slider filters existing bundles and keeps the original budget estimate.
+  Discovery picks are games outside the most-played group.
+- **Library:** pick a player by tier or ID; their games, backlog and genre taste.
+- **Comparison:** what the comparison is for, how the models do on accuracy and
+  discovery, and what their bundles contain. It needs no player.
+- **About:** the project, and whether the tables pass the data contract.
+
+If the app fails after an update, rerun `pip install -r requirements.txt`: it
+needs Streamlit 1.60 or newer. Run it from the repository root, where
+`.streamlit/config.toml` sets the colors. Game images load from Steam's public
+image server, so they need internet access; without it (and with mock data)
+tiles show the game's name.
 
 `requirements.txt` installs everything, PySpark and JupyterLab included, which
 takes several minutes. For the app alone, these are enough:
 
 ```sh
-pip install "numpy>=1.26" "pandas>=2.1,<4" "pyarrow>=15,<25" "streamlit>=1.40,<2" "pytest>=8,<9"
+pip install "numpy>=1.26" "pandas>=2.1,<4" "pyarrow>=15,<25" "streamlit>=1.60,<2" "pytest>=8,<9"
 ```
 
 ### Real data
@@ -131,10 +146,35 @@ $env:STEAM_APP_DATA_DIR = "data/app_export"; streamlit run app/Home.py   # Power
 STEAM_APP_DATA_DIR=data/app_export streamlit run app/Home.py             # bash
 ```
 
-The start page says which folder it reads and whether every table passes the
+The About page says which folder it reads and whether every table passes the
 data contract. Player IDs in the export are salted hashes, not Steam
 usernames. `docs/data_contract.md` describes the tables and how to make a new
 export from a run folder (`python -m app.export`).
+
+### Try it with a Steam account
+
+**Library > Use a Steam account** reads a public Steam library and works out
+recommendations and bundles on the spot, with the same model and bundle rules
+as the exported players. It needs the full `requirements.txt`, the real data
+above, and two more things:
+
+1. The model files, made once from the same finished run (after
+   `models/08_bundle_rules`): `python -m app.live_model <run folder>` writes
+   `data/app_live/` (game-level data only, no player IDs).
+2. Your own [Steam Web API key](https://steamcommunity.com/dev/apikey) in
+   `STEAM_API_KEY`. Never commit it.
+
+```sh
+export STEAM_API_KEY="<your key>"      # PowerShell: $env:STEAM_API_KEY = "<your key>"
+STEAM_APP_DATA_DIR=data/app_export streamlit run app/Home.py --server.address localhost
+```
+
+`--server.address localhost` keeps other computers on the network from using
+the app, and your key with it. The account's "Game details" must be Public in
+its Steam privacy settings. Use your own account, or one whose owner agreed.
+The library stays in the browser session and is not saved. The model knows
+games up to 2016; newer games are listed in the library but do not shape the
+picks.
 
 ### Tests
 

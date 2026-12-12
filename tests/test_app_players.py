@@ -1,4 +1,4 @@
-"""Player lookup logic (app/players.py) on the mock data, and the lookup page in Streamlit's AppTest."""
+"""Player lookup logic (app/players.py) on the mock data, and the Library page's player picker in Streamlit's AppTest."""
 import random
 
 import pandas as pd
@@ -10,7 +10,7 @@ from app.players import (filter_players, find_player, player_summary, random_pla
                          tier_descriptions)
 
 HOME = str(settings.ROOT / 'app' / 'Home.py')
-LOOKUP_PAGE = 'pages/1_Player_lookup.py'  # relative to Home.py
+LOOKUP_PAGE = 'pages/1_Library.py'  # relative to Home.py
 
 
 @pytest.fixture(scope='module')
@@ -156,14 +156,14 @@ def test_page_shows_the_chosen_player(profile):
     at = run_page(row['user_id'])
     assert not at.exception
     assert at.selectbox[0].value == row['user_id']
-    assert at.metric[0].value == 'medium'
+    assert any('Tier: medium' in c.value for c in at.caption)
 
 
 @pytest.mark.parametrize('tier', ['no_games', 'unplayed_library'])
 def test_page_explains_empty_libraries(profile, tier):
     at = run_page(first_of_tier(profile, tier)['user_id'])
     assert not at.exception
-    assert len(at.info) == 1
+    assert any(('owns no games' if tier == 'no_games' else 'played none of them') in i.value for i in at.info)
 
 
 def test_selecting_a_player_stores_it(profile):
