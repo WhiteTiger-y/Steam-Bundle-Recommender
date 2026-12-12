@@ -1,5 +1,6 @@
-"""Model comparison logic without Streamlit: the selector options and the two tables built from ``metrics``
-and ``models``. The Model comparison page calls these; tests/test_app_comparison.py tests them.
+"""Comparison logic without Streamlit: the headline numbers and findings, the bundle comparison, and the
+selector options and two tables of the detailed results. The Comparison page calls these;
+tests/test_app_comparison.py tests them.
 
 Accuracy (hit rate, NDCG) depends on split, K, answer set and evaluation group.
 Beyond-accuracy (coverage, band shares, novelty) is computed once per (model,
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from app.bundles import GEM_BANDS, PREFERRED_BUNDLE_MODEL
 from app.contract import ALL_PLAYERS, ANSWER_SETS, SPLITS
 from app.recommendations import model_choices
 
@@ -107,3 +109,119 @@ def beyond_table(metrics: pd.DataFrame, names: list, labels: dict, split: str, k
         'Little-known': rows['little_known_share'].to_list(),
         'Novelty (bits)': rows['novelty_bits'].to_list(),
     }, columns=BEYOND_COLUMNS)
+
+
+# ---------------------------------------------------------------------------
+# Headline results: one row per model, all players
+
+BASELINE_MODEL = 'global_popularity'  # recommending the same most-played games to everyone
+HEADLINE_COLUMNS = ['model', 'Model', 'Hit rate', 'Less popular hit rate', 'Catalog coverage', 'Lesser-known share']
+
+
+def headline_split(metrics: pd.DataFrame) -> str:
+    """The test split (the final results) when it is there, else validation."""
+    return 'test' if 'test' in set(metrics['split']) else DEFAULT_SPLIT
+
+
+def headline_table(metrics: pd.DataFrame, names: list, labels: dict, split: str, k: int = DEFAULT_K) -> pd.DataFrame:
+    """Accuracy and discovery per model (HEADLINE_COLUMNS) over all players, in model order.
+
+    'Less popular hit rate' counts only hidden games outside the popular band;
+    'Lesser-known share' is the share of recommended games outside it.
+    """
+    rows = metrics[(metrics['split'] == split) & (metrics['k'] == k) & (metrics['eval_group'] == ALL_PLAYERS)]
+    every = _ordered(rows[rows['answer_set'] == 'all'], names).set_index('model')
+    less = rows[rows['answer_set'] == 'less_popular'].set_index('model')['hit_rate'].reindex(every.index)
+    return pd.DataFrame({
+        'model': every.index.tolist(),
+        'Model': [labels[m] for m in every.index],
+        'Hit rate': every['hit_rate'].astype(float).tolist(),
+        'Less popular hit rate': less.astype(float).tolist(),
+        'Catalog coverage': every['catalog_coverage'].astype(float).tolist(),
+        'Lesser-known share': (every['mid_share'] + every['little_known_share']).astype(float).tolist(),
+    }, columns=HEADLINE_COLUMNS)
+
+
+def model_contrasts(table: pd.DataFrame) -> list:
+    """Compare the selected ALS variants with their baselines on the same split."""
+    models = table.set_index('model')
+    als = PREFERRED_BUNDLE_MODEL.split('_gem')[0]
+    if not {als, PREFERRED_BUNDLE_MODEL, BASELINE_MODEL}.issubset(models.index):
+        return []
+    plain, boosted, popular = (models.loc[m] for m in (als, PREFERRED_BUNDLE_MODEL, BASELINE_MODEL))
+    if any(row.isna().any() for row in (plain, boosted, popular)):
+        return []
+    if min(popular['Hit rate'], plain['Less popular hit rate'], popular['Catalog coverage']) <= 0:
+        return []
+    change = plain['Hit rate'] / popular['Hit rate'] - 1
+    discovery = boosted['Less popular hit rate'] / plain['Less popular hit rate']
+    coverage = boosted['Catalog coverage'] / popular['Catalog coverage']
+    return [
+        ('Relative hit rate', f'{change:+.1%}', f'ALS {plain["Hit rate"]:.2%} vs. Popular {popular["Hit rate"]:.2%}'),
+        ('Lesser-known hit rate', f'{discovery:.2f}×',
+         f'Boosted ALS {boosted["Less popular hit rate"]:.2%} vs. ALS {plain["Less popular hit rate"]:.2%}'),
+        ('Catalog coverage', f'{coverage:.1f}×',
+         f'Boosted ALS {boosted["Catalog coverage"]:.2%} vs. Popular {popular["Catalog coverage"]:.2%}'),
+    ]
+
+
+def key_findings(table: pd.DataFrame, default_model: str | None, k: int = DEFAULT_K) -> list:
+    """(heading, big value, sentence) for the most accurate model, the best one at discovery and the default.
+
+    Everything is worked out from ``table`` (headline_table), so the text
+    always matches the export shown.
+    """
+    found = []
+    base = table[table['model'] == BASELINE_MODEL]
+
+    def versus(column, model):
+        if base.empty or model == BASELINE_MODEL or pd.isna(base[column].iat[0]):
+            return '.'
+        return f', against {base[column].iat[0]:.1%} for {base["Model"].iat[0]}.'
+
+    for heading, column, what in [('Most accurate', 'Hit rate', 'hidden games'),
+                                  ('Best at discovery', 'Less popular hit rate', 'less popular hidden games')]:
+        if table[column].notna().any():
+            best = table.loc[table[column].idxmax()]
+            found.append((heading, best['Model'],
+                          f'Its top {k} lists contain {best[column]:.1%} of the {what}{versus(column, best["model"])}'))
+    chosen = table[table['model'] == default_model]
+    if len(chosen) and chosen[['Hit rate', 'Less popular hit rate']].notna().all(axis=None):
+        row = chosen.iloc[0]
+        found.append(('Used for Recommended Games', row['Model'],
+                      f'It finds {row["Hit rate"]:.1%} of all hidden games and {row["Less popular hit rate"]:.1%} of '
+                      'the less popular ones.'))
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Bundles: what each model's bundles contain
+
+BUNDLE_COLUMNS = ['Model', 'Players with bundles', 'Bundles', 'Within budget', 'Median price', 'Different games',
+                  'Lesser-known games', 'With a co-play reason']
+
+
+def bundle_comparison(bundles: pd.DataFrame, games: pd.DataFrame, names: list, labels: dict,
+                      players: int) -> pd.DataFrame:
+    """One row per model that has bundles (BUNDLE_COLUMNS), over the exported players.
+
+    Shares are fractions rounded to 0.1%: 'Players with bundles' of ``players``; 'Within
+    budget' of bundles built without widening the player's budget;
+    'Lesser-known games' of the games in bundles.
+    """
+    bands = games.set_index('item_id')['popularity_band']
+    out = []
+    for model in [m for m in names if m in set(bundles['model'])]:
+        rows = bundles[bundles['model'] == model]
+        each = rows.drop_duplicates(['user_id', 'bundle_rank'])
+        out.append({
+            'Model': labels[model],
+            'Players with bundles': round(rows['user_id'].nunique() / players, 3) if players else 0.0,
+            'Bundles': len(each),
+            'Within budget': round(float((~each['budget_widened'].astype(bool)).mean()), 3),
+            'Median price': float(each['bundle_price'].median()),
+            'Different games': int(rows['item_id'].nunique()),
+            'Lesser-known games': round(float(rows['item_id'].map(bands).isin(GEM_BANDS).mean()), 3),
+            'With a co-play reason': round(float(each['bundle_reason'].notna().mean()), 3),
+        })
+    return pd.DataFrame(out, columns=BUNDLE_COLUMNS)

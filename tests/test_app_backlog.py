@@ -1,4 +1,4 @@
-"""Backlog profile logic (app/backlog.py) on the mock data, and the Backlog page in Streamlit's AppTest."""
+"""Backlog profile logic (app/backlog.py) on the mock data, and the Library page in Streamlit's AppTest."""
 import json
 import math
 
@@ -8,13 +8,13 @@ import pyarrow.parquet as pq
 import pytest
 
 from app import contract, settings
-from app.backlog import (LIBRARY_COLUMNS, backlog_summary, display_name, genre_scores, genre_scores_long,
-                         player_library, unplayed_table)
+from app.backlog import (LIBRARY_COLUMNS, backlog_summary, backlog_value_text, display_name, genre_scores, genre_scores_long,
+                         library_table, player_library)
 from app.data import PLAYER_KEY
 from app.make_mock_data import write_mock_data
 
 HOME = str(settings.ROOT / 'app' / 'Home.py')
-BACKLOG_PAGE = 'pages/2_Backlog_profile.py'  # relative to Home.py
+LIBRARY_PAGE = 'pages/1_Library.py'  # relative to Home.py
 
 
 @pytest.fixture(scope='module')
@@ -70,7 +70,7 @@ def test_library_of_a_player_without_one_is_empty(tables):
     assert games.empty and list(games.columns) == LIBRARY_COLUMNS
     s = backlog_summary(games)
     assert s['owned_games'] == 0 and s['backlog_share'] is None and s['backlog_value'] == 0
-    assert unplayed_table(games).empty
+    assert library_table(games, 'Unplayed').empty
 
 
 def test_game_missing_from_games_gets_a_placeholder():
@@ -105,24 +105,41 @@ def test_backlog_summary_counts_and_value():
     assert s['unpriced_unplayed'] == 1
 
 
-def test_unplayed_table_formats_rows():
+@pytest.mark.parametrize('unplayed, unpriced, total, value, note', [
+    (0, 0, 0.0, '–', 'No unplayed games.'),
+    (1, 1, 0.0, 'Unknown', 'No price data for the unplayed games.'),
+    (2, 0, 0.0, '$0.00', 'The unplayed games with a known price are all free.'),
+    (3, 1, 0.0, '$0.00', 'The unplayed games with a known price are all free. '
+                         '1 unplayed game has no known price and is left out.'),
+    (5, 2, 1234.5, '$1,234.50', '2 unplayed games have no known price and are left out.'),
+    (2, 0, 9.99, '$9.99', None),
+])
+def test_backlog_value_says_why_it_is_zero(unplayed, unpriced, total, value, note):
+    summary = {'unplayed_games': unplayed, 'unpriced_unplayed': unpriced, 'backlog_value': total}
+    assert backlog_value_text(summary) == (value, note)
+
+
+def test_library_table_formats_rows():
     games = make_games([
         ('1', 'A', ['RPG', 'Indie'], 10.0, 'unplayed'),
         ('2', 'B', [], None, 'unplayed'),
         ('3', 'C', ['Indie'], 0.0, 'unplayed'),
         ('4', 'D', ['Action'], 20.0, 'played'),
-    ])
-    table = unplayed_table(games)
+    ]).assign(playtime_min=[0, 0, 0, 90])
+    assert library_table(games)['Game'].tolist() == ['A', 'B', 'C', 'D']
+    played = library_table(games, 'Played')
+    assert played[['item_id', 'Game', 'Status', 'Hours']].values.tolist() == [['4', 'D', 'Played', 1.5]]
+    table = library_table(games, 'Unplayed')
     assert table[['Game', 'Genres']].to_dict('list') == {'Game': ['A', 'B', 'C'], 'Genres': ['RPG, Indie', '–', 'Indie']}
     assert table['Price'].dtype == float  # numeric so the table sorts by price; unknown is NaN
     assert table['Price'].tolist()[::2] == [10.0, 0.0] and math.isnan(table['Price'].iloc[1])
 
 
-def test_unplayed_table_of_the_mock_unplayed_library(tables):
+def test_library_table_of_the_mock_unplayed_library(tables):
     user_id = player_of_tier(tables, 'unplayed_library')
     games = library_of(tables, user_id)
     owned = tables['player_profile'].set_index('user_id').loc[user_id, 'library_unplayed_games']
-    assert len(unplayed_table(games)) == owned
+    assert len(library_table(games, 'Unplayed')) == owned
 
 
 # --- genre scores ----------------------------------------------------------------
@@ -160,7 +177,7 @@ def run_page(player=None):
     at = AppTest.from_file(HOME, default_timeout=30)
     if player is not None:
         at.session_state[PLAYER_KEY] = player
-    return at.switch_page(BACKLOG_PAGE).run()
+    return at.switch_page(LIBRARY_PAGE).run()
 
 
 def texts(elements):
@@ -170,17 +187,22 @@ def texts(elements):
 def test_page_without_a_player_asks_for_one():
     at = run_page()
     assert not at.exception
-    assert 'No player chosen' in texts(at.info)
+    assert 'Pick a player' in texts(at.info)
 
 
 def test_page_for_a_warm_player(tables):
     user_id = player_of_tier(tables, 'warm')
     at = run_page(user_id)
     assert not at.exception
-    assert [m.label for m in at.metric] == ['Owned games', 'Played', 'Unplayed', 'Backlog share', 'Backlog value']
+    assert {m.label for m in at.metric} == {'Owned games', 'Played', 'Unplayed', 'Backlog share', 'Backlog value'}
     unplayed = tables['player_profile'].set_index('user_id').loc[user_id, 'library_unplayed_games']
+    owned = tables['player_profile'].set_index('user_id').loc[user_id, 'library_owned_games']
+    assert len(at.dataframe[0].value) == owned
+    at.radio[0].set_value('Unplayed').run()
+    assert not at.exception
     table = at.dataframe[0].value
-    assert len(table) == unplayed
+    assert len(table) == unplayed and set(table['Status']) == {'Unplayed'}
+    assert 'Image' not in table.columns  # mock games have made-up IDs, so no store images
     assert pd.api.types.is_float_dtype(table['Price'])
     assert json.loads(at.dataframe[0].proto.columns)['Price']['type_config'] == {'type': 'number', 'format': '$%.2f'}
     assert len(at.get('vega_lite_chart')) == 2
@@ -196,7 +218,7 @@ def test_page_for_no_games(tables):
 def test_page_for_an_unplayed_library(tables):
     at = run_page(player_of_tier(tables, 'unplayed_library'))
     assert not at.exception
-    assert at.metric[1].value == '0'
+    assert {m.label: m.value for m in at.metric}['Played'] == '0'
     assert 'not played any games' in texts(at.info)
     assert not at.get('vega_lite_chart')
 

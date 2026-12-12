@@ -640,11 +640,13 @@ def test_the_app_runs_on_the_export(run, tmp_path, monkeypatch):
     monkeypatch.setenv(settings.DATA_DIR_ENV, str(out))
     at = AppTest.from_file(str(settings.ROOT / 'app' / 'Home.py'), default_timeout=30).run()
     assert not at.exception
+    at.switch_page('pages/6_About.py').run()
+    assert not at.exception
     assert any('pass the data contract' in s.value for s in at.success)
     assert any(RUN_ID in m.value for m in at.markdown)
     assert any('sample' in w.value for w in at.warning)
     player = contract.anonymize_user_id('js41637', SALT)
     at.session_state['player_id'] = player
-    at.switch_page('pages/1_Player_lookup.py').run()
+    at.switch_page('pages/1_Library.py').run()
     assert not at.exception
-    assert at.metric[0].value == 'warm'
+    assert any('Tier: warm' in c.value for c in at.caption)

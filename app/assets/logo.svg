@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 40" width="250" height="40" role="img" aria-label="Bundle Recommender">
+  <rect x="2" y="12" width="17" height="20" rx="3" fill="#2a6a94"/>
+  <rect x="9" y="8" width="17" height="20" rx="3" fill="#417a9b"/>
+  <rect x="16" y="4" width="17" height="20" rx="3" fill="#66c0f4"/>
+  <text x="43" y="27" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" letter-spacing="0.4" fill="#ffffff">Bundle Recommender</text>
+</svg>

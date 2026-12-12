@@ -6,8 +6,9 @@ import pyarrow.parquet as pq
 import pytest
 
 from app import contract, settings
-from app.comparison import (ACCURACY_COLUMNS, BEYOND_COLUMNS, accuracy_table, beyond_table, model_order,
-                            options)
+from app.comparison import (ACCURACY_COLUMNS, BEYOND_COLUMNS, HEADLINE_COLUMNS, accuracy_table, beyond_table,
+                            bundle_comparison, headline_split, headline_table,
+                            key_findings, model_order, options)
 from app.contract import ALL_PLAYERS
 from app.make_mock_data import write_mock_data
 
@@ -141,7 +142,7 @@ def test_page_defaults_to_validation_k20_all_players(tables):
     assert not at.exception
     assert at.radio[0].value == 'validation' and at.radio[1].value == ALL_PLAYERS
     assert at.selectbox[0].value == 20 and at.selectbox[1].value == 'all'
-    accuracy, beyond = at.dataframe[0].value, at.dataframe[1].value
+    accuracy, beyond = at.dataframe[1].value, at.dataframe[2].value  # 0 is the bundle comparison
     assert list(accuracy.columns) == ACCURACY_COLUMNS and len(accuracy) == len(tables['models'])
     assert accuracy['Model'].iloc[-1] == 'Blend (final)'
     assert list(beyond.columns) == BEYOND_COLUMNS and len(beyond) == len(tables['models'])
@@ -154,7 +155,7 @@ def test_page_switches_to_test_and_a_group(tables, run):
     assert not at.exception
     names, labels = model_order(tables['models'], tables['metrics'])
     expected = accuracy_table(tables['metrics'], names, labels, 'test', 20, 'all', run.eval_groups[0])
-    assert at.dataframe[0].value['Hit rate'].tolist() == pytest.approx(expected['Hit rate'].tolist())
+    assert at.dataframe[1].value['Hit rate'].tolist() == pytest.approx(expected['Hit rate'].tolist())
 
 
 @pytest.fixture
@@ -184,3 +185,67 @@ def test_page_without_metrics(edited_metrics, tables):
     assert not at.exception
     assert 'no evaluation results' in texts(at.info)
     assert not at.dataframe
+
+
+# --- headline results and bundles ---------------------------------------------------
+
+def headline(rows):
+    return pd.DataFrame(rows, columns=HEADLINE_COLUMNS)
+
+
+HEADLINE = headline([
+    ['global_popularity', 'Popular', 0.27, 0.0, 0.02, 0.0],
+    ['als', 'ALS', 0.38, 0.035, 0.14, 0.03],
+    ['gem', 'ALS + gem', 0.36, 0.10, 0.23, 0.14],
+])
+
+
+def test_key_findings_come_from_the_numbers():
+    found = key_findings(HEADLINE, 'als')
+    assert [(head, value) for head, value, _ in found] == [
+        ('Most accurate', 'ALS'), ('Best at discovery', 'ALS + gem'), ('Used for Recommended Games', 'ALS')]
+    assert found[0][2] == 'Its top 20 lists contain 38.0% of the hidden games, against 27.0% for Popular.'
+    assert '10.0% of the less popular hidden games, against 0.0% for Popular' in found[1][2]
+    assert found[2][2] == 'It finds 38.0% of all hidden games and 3.5% of the less popular ones.'
+
+
+def test_key_findings_without_a_baseline_default_or_discovery_numbers():
+    table = HEADLINE.iloc[1:].assign(**{'Less popular hit rate': float('nan')})
+    found = key_findings(table, None)
+    assert [head for head, _, _ in found] == ['Most accurate']
+    assert found[0][2].endswith('of the hidden games.')
+    popular_best = key_findings(HEADLINE.assign(**{'Hit rate': [0.5, 0.3, 0.2]}), None)
+    assert popular_best[0][1] == 'Popular' and 'against' not in popular_best[0][2]
+
+
+def test_headline_table_uses_all_players_and_the_test_split(tables):
+    metrics = tables['metrics']
+    names, labels = model_order(tables['models'], metrics)
+    assert headline_split(metrics) == 'test'
+    assert headline_split(metrics[metrics['split'] == 'validation']) == 'validation'
+    table = headline_table(metrics, names, labels, 'test')
+    assert table['model'].tolist() == names and list(table.columns) == HEADLINE_COLUMNS
+    expected = accuracy_table(metrics, names, labels, 'test', 20, 'less_popular', ALL_PLAYERS)
+    assert table['Less popular hit rate'].tolist() == pytest.approx(expected['Hit rate'].tolist(), nan_ok=True)
+
+
+def test_bundle_comparison_counts_bundles_not_rows():
+    bundles = pd.DataFrame({
+        'user_id': ['u1'] * 6 + ['u2'] * 3, 'model': ['m'] * 9, 'bundle_rank': [1] * 3 + [2] * 3 + [1] * 3,
+        'item_id': list('abc') + list('ade') + list('abc'), 'bundle_price': [10.0] * 3 + [30.0] * 3 + [20.0] * 3,
+        'budget_widened': [False] * 3 + [True] * 3 + [False] * 3, 'bundle_reason': ['r'] * 3 + [None] * 6})
+    games = pd.DataFrame({'item_id': list('abcde'), 'popularity_band': ['popular', 'mid', 'niche', 'mid', 'popular']})
+    row = bundle_comparison(bundles, games, ['other', 'm'], {'m': 'M', 'other': 'O'}, players=4).to_dict('records')
+    assert row == [{'Model': 'M', 'Players with bundles': 0.5, 'Bundles': 3, 'Within budget': 0.667,
+                    'Median price': 20.0, 'Different games': 5, 'Lesser-known games': 0.556,
+                    'With a co-play reason': 0.333}]
+    assert bundle_comparison(bundles.iloc[0:0], games, ['m'], {'m': 'M'}, 4).empty
+
+
+def test_page_says_what_it_is_for_and_charts_the_headline():
+    at = run_page()
+    page = ' '.join(h.proto.body for h in at.get('html'))
+    assert 'Relative hit rate' in page and 'Lesser-known hit rate' in page
+    assert len(at.get('vega_lite_chart')) == 5
+    assert at.dataframe[0].value['Model'].tolist()  # bundles
+    assert 'have not been tested' in texts(at.caption)
