@@ -149,7 +149,7 @@ def name_segments(profile, overall, genre_cols, min_lift=1.25):
         lifts = {g: row[g] / overall[g] for g in genre_cols if overall[g] > 0}
         best = max(lifts, key=lifts.get) if lifts else None
         if best is not None and lifts[best] >= min_lift:
-            parts.append(f"{best.replace('genre_', '')} fans")
+            parts.append(f"{best.replace('genre_', '').replace('_', ' ')} fans")
         names[seg] = ', '.join(parts)
     # keep names unique
     seen = {}
