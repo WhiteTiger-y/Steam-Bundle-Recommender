@@ -1,0 +1,189 @@
+{
+  "run_id": "2026-02faff9dc0d1",
+  "individual": {
+    "minimum": 10,
+    "strength": 1,
+    "weight": 20,
+    "candidates": 8872,
+    "popularity": {
+      "hit": 0.1752136752136752,
+      "ndcg": 0.08823026718630395,
+      "coverage": 0.013638412984670875,
+      "recent_hit": 0.11799410029498525
+    },
+    "als": {
+      "hit": 0.2378917378917379,
+      "ndcg": 0.09974639651860763,
+      "coverage": 0.1477682596934175,
+      "recent_hit": 0.21238938053097345
+    },
+    "boosted": {
+      "hit": 0.23931623931623933,
+      "ndcg": 0.09856767106431813,
+      "coverage": 0.17301623083859333,
+      "recent_hit": 0.22713864306784662
+    },
+    "blend": {
+      "hit": 0.22507122507122507,
+      "ndcg": 0.10831162157124627,
+      "coverage": 0.1566726780883679,
+      "recent_hit": 0.1887905604719764
+    },
+    "accounts": 702,
+    "recent": 339,
+    "learned": 702
+  },
+  "paid_pool": 7688,
+  "scenarios": {
+    "default": {
+      "eligible_targets": 502,
+      "models": {
+        "Popular": {
+          "hits": 86,
+          "hit": 0.1225071225071225,
+          "eligible_hit": 0.17131474103585656,
+          "bundles": 6318,
+          "items_per_player": 36.0,
+          "diversity": 0.7365479016867881,
+          "coverage": 0.02861602497398543,
+          "unique_games": 220,
+          "discovery": 0.5,
+          "completion": 1.0,
+          "tier_completion": 1.0,
+          "compliance": null,
+          "duplicate_rate": 0.0,
+          "owned_violations": 0,
+          "mean_price": 24.824973092750728,
+          "style_hits": {
+            "Best Match": 46,
+            "Explore": 23,
+            "Budget": 17
+          }
+        },
+        "ALS + discovery": {
+          "hits": 112,
+          "hit": 0.15954415954415954,
+          "eligible_hit": 0.22310756972111553,
+          "bundles": 6318,
+          "items_per_player": 35.927350427350426,
+          "diversity": 0.7121157384377532,
+          "coverage": 0.34378251821019773,
+          "unique_games": 2643,
+          "discovery": 0.5081479719281551,
+          "completion": 1.0,
+          "tier_completion": 1.0,
+          "compliance": null,
+          "duplicate_rate": 0.0,
+          "owned_violations": 0,
+          "mean_price": 26.0160715416273,
+          "style_hits": {
+            "Best Match": 49,
+            "Explore": 27,
+            "Budget": 36
+          }
+        },
+        "Blend": {
+          "hits": 109,
+          "hit": 0.15527065527065528,
+          "eligible_hit": 0.21713147410358566,
+          "bundles": 6318,
+          "items_per_player": 35.94159544159544,
+          "diversity": 0.7171133831113251,
+          "coverage": 0.30931321540062434,
+          "unique_games": 2378,
+          "discovery": 0.5060441520351948,
+          "completion": 1.0,
+          "tier_completion": 1.0,
+          "compliance": null,
+          "duplicate_rate": 0.0,
+          "owned_violations": 0,
+          "mean_price": 25.964392212725794,
+          "style_hits": {
+            "Best Match": 55,
+            "Explore": 26,
+            "Budget": 28
+          }
+        }
+      },
+      "minimum": null,
+      "maximum": null,
+      "p50_ms": 179.87252143211663,
+      "p95_ms": 195.1606551418081
+    },
+    "limited": {
+      "eligible_targets": 502,
+      "models": {
+        "Popular": {
+          "hits": 72,
+          "hit": 0.10256410256410256,
+          "eligible_hit": 0.14342629482071714,
+          "bundles": 6318,
+          "items_per_player": 36.0,
+          "diversity": 0.7446823261329442,
+          "coverage": 0.024583766909469302,
+          "unique_games": 189,
+          "discovery": 0.5,
+          "completion": 1.0,
+          "tier_completion": null,
+          "compliance": 1.0,
+          "duplicate_rate": 0.0,
+          "owned_violations": 0,
+          "mean_price": 20.776109528331506,
+          "style_hits": {
+            "Best Match": 43,
+            "Explore": 19,
+            "Budget": 10
+          }
+        },
+        "ALS + discovery": {
+          "hits": 102,
+          "hit": 0.1452991452991453,
+          "eligible_hit": 0.20318725099601595,
+          "bundles": 6318,
+          "items_per_player": 35.9985754985755,
+          "diversity": 0.7117409002748478,
+          "coverage": 0.33246618106139436,
+          "unique_games": 2556,
+          "discovery": 0.5046100273040244,
+          "completion": 1.0,
+          "tier_completion": null,
+          "compliance": 1.0,
+          "duplicate_rate": 0.0,
+          "owned_violations": 0,
+          "mean_price": 21.709514086736515,
+          "style_hits": {
+            "Best Match": 48,
+            "Explore": 26,
+            "Budget": 28
+          }
+        },
+        "Blend": {
+          "hits": 105,
+          "hit": 0.14957264957264957,
+          "eligible_hit": 0.20916334661354583,
+          "bundles": 6318,
+          "items_per_player": 35.99430199430199,
+          "diversity": 0.7178250727324786,
+          "coverage": 0.2994276795005203,
+          "unique_games": 2302,
+          "discovery": 0.5039971505461454,
+          "completion": 1.0,
+          "tier_completion": null,
+          "compliance": 1.0,
+          "duplicate_rate": 0.0,
+          "owned_violations": 0,
+          "mean_price": 21.560376701488,
+          "style_hits": {
+            "Best Match": 52,
+            "Explore": 21,
+            "Budget": 32
+          }
+        }
+      },
+      "minimum": 15,
+      "maximum": 25,
+      "p50_ms": 179.33256295509636,
+      "p95_ms": 193.3278743177652
+    }
+  }
+}
