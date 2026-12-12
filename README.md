@@ -10,6 +10,9 @@ PySpark. The pipeline runs top to bottom through these folders:
 3. **Models** (`models/`): ALS (Track B).
 4. **Exploratory analysis** (`notebooks/`): what is in each file and how the
    files relate.
+5. **Demo app** (`app/`): a Streamlit app that shows players, their
+   recommendations, bundles and the model comparison, from exported Parquet
+   tables (see [App](#app)).
 
 `models/` holds a README with its planned files until the code lands.
 
@@ -27,6 +30,7 @@ evaluation/
 ├── harness.py                metrics, answer sets, popularity recommenders
 └── 01_popularity_baselines.ipynb
 models/                       ALS (Track B)
+app/                          demo web app (Streamlit) on exported tables; mock data in app/mock_data/
 extra_data/                   optional 2026 libraries for the same players (separate data set)
 notebooks/
 ├── eda/                      one notebook per raw data file
@@ -80,6 +84,71 @@ In `features/`, `item_id` is the game group ID: the canonical Steam app ID of
 a game, with its twins merged into it. Models must read only
 `features/train_visible_*`, `preference_signals`, `user_genre_scores`,
 `game_popularity` and the `train_*` columns of `user_tiers` (`library_user_tier` includes hidden games).
+
+## App
+
+A Streamlit demo app (`app/`). It reads one folder of exported Parquet tables
+and never starts Spark. Without settings it shows the committed mock data
+(`app/mock_data/`, made-up players and games), so it runs straight after a
+checkout.
+
+### Run it
+
+From the repository root, with Python 3.11 (any 3.10+ works for the app alone;
+on Windows the pipeline needs 3.11, because PySpark crashes on 3.12 and 3.13):
+
+```sh
+python -m venv .venv
+.venv\Scripts\activate            # bash: source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run app/Home.py
+```
+
+If PowerShell refuses to run the activate script (execution policy), skip it
+and call the venv's Python directly: `.venv\Scripts\python -m pip ...`,
+`.venv\Scripts\python -m streamlit run app/Home.py`.
+
+The app opens at http://localhost:8501. Start on **Player lookup**, pick a
+player, then use the links to **Backlog profile**, **Recommendations** and
+**Bundles**. **Model comparison** does not need a player.
+
+`requirements.txt` installs everything, PySpark and JupyterLab included, which
+takes several minutes. For the app alone, these are enough:
+
+```sh
+pip install "numpy>=1.26" "pandas>=2.1,<4" "pyarrow>=15,<25" "streamlit>=1.40,<2" "pytest>=8,<9"
+```
+
+### Real data
+
+The export of the frozen run is shared on the team Drive (`app_export.zip`),
+never on GitHub. Unzip it to `data/app_export/` (`data/` is ignored by Git),
+check it, and point the app at it:
+
+```sh
+python -m app.contract data/app_export
+$env:STEAM_APP_DATA_DIR = "data/app_export"; streamlit run app/Home.py   # PowerShell
+STEAM_APP_DATA_DIR=data/app_export streamlit run app/Home.py             # bash
+```
+
+The start page says which folder it reads and whether every table passes the
+data contract. Player IDs in the export are salted hashes, not Steam
+usernames. `docs/data_contract.md` describes the tables and how to make a new
+export from a run folder (`python -m app.export`).
+
+### Tests
+
+```sh
+python -m pytest tests/test_app_*.py                        # bash
+python -m pytest (Get-ChildItem tests/test_app_*.py)        # PowerShell (it does not expand *)
+```
+
+They take 5-10 minutes (the page tests start the app in Streamlit's test
+runner). `tests/conftest.py` imports PySpark, so run them in an environment
+with the full `requirements.txt`, or add `--noconftest` in an app-only
+environment (the one test that needs Spark is then skipped). After changing
+`app/make_mock_data.py`, run `python app/make_mock_data.py` and commit
+`app/mock_data/` with it.
 
 ## Exploratory analysis
 

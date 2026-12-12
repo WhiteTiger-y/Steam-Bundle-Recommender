@@ -448,9 +448,12 @@ def test_genre_match_without_a_main_genre_gets_the_general_sentence():
 
 @pytest.fixture
 def spark_or_skip(request):
-    """conftest's Spark session; skips (instead of erroring) on machines without Java 17."""
+    """conftest's Spark session; skips (instead of erroring) on machines without Java 17, and in an app-only
+    environment run with --noconftest (no spark fixture)."""
     try:
         return request.getfixturevalue('spark')
+    except pytest.FixtureLookupError:
+        pytest.skip('no spark fixture (run without tests/conftest.py)')
     except RuntimeError as error:
         pytest.skip(f'Spark cannot start here: {error}')
 
