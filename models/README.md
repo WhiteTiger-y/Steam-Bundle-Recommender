@@ -11,6 +11,13 @@ lists to `evaluation/harness.py`, the same way the popularity baselines do.
 | `01_als.py` / `.ipynb` | train ALS, score it with the harness next to the baselines, save the best run |
 | `02_als_cold_start.py` / `.ipynb` | cold-player test: stand-in players left out of training, folded in with 1, 3, 5, 10 or all known games, scored next to popularity |
 | `04_blend.py` / `.ipynb` | blend of ALS and popularity per player, ALS weight = played games / (played games + K); K grid on all players and on cold stand-ins; saves the chosen blend to `<run>/models/blend/` |
+| `05_recommendations.py` / `.ipynb` | top-20 lists for every player (cold and empty libraries too) from the five chosen models, skipping every owned game, with `reason_type` and `because_item_id` (`reasons.py`); writes `<run>/models/recommendations/` and `<run>/models/chosen_models.json` for `python -m app.export` |
+| `06_final_test.py` / `.ipynb` | the five chosen models scored once on the locked test games (set `RUN_TEST = True`); test vs validation table and chart in `<run>/models/final_test/`, results in `<run>/evaluation/*__test.json` |
+| `07_bundles.py` / `.ipynb` | bundles for the app (Track A): per player up to 3 bundles of 3-5 games, one popular anchor + lesser-known (mid/niche) picks, at most 2 popular games, inside a budget band (25th-75th percentile of the player's paid games x 4, widened up to 2x if needed); price = list total less the median discount of real game-only bundles in `bundle_data`; from the gem model's `bundle_candidates` (and top 20) and from the popularity list for every player; writes `<run>/models/bundles/` (one row per bundle game) and `<run>/models/bundles_summary.json` |
+| `bundles.py` | bundle rules: discount from `bundle_data`, budget bands, the builder, checks |
+| `08_bundle_rules.py` / `.ipynb` | `bundle_reason`: FP-Growth (Spark MLlib) over each training player's 30 most-played priced games, single-game rules with lift >= 1.5 and confidence >= 10%; each bundle gets its strongest rule between two of its games (rules involving a lesser-known game first); writes `<run>/models/bundle_rules/`, fills `bundle_reason` in `<run>/models/bundles/` and adds a `bundle_reason` section to `bundles_summary.json` |
+| `bundle_rules.py` | FP-Growth transactions and rules, picking a rule per bundle, the reason text |
+| `reasons.py` | reason labels and the "because you played" game for each pick |
 | `recommend_steam_id.py` | live demo: fetch one public Steam library, fold it into the saved ALS, print top picks and a 1 popular + 2 lesser-known bundle idea (`python models/recommend_steam_id.py <steam id or profile name>`, needs `STEAM_API_KEY`) |
 | `03_gem_boost.py` / `.ipynb` | gem boost: ALS scores x `1 + strength x k / (players + k)`, a lift that fades as a game gets players; strengths scored by the harness, trade-off chart, optional boosted bundle candidates |
 
@@ -31,5 +38,9 @@ settings from `01_als`) and `03_gem_boost` (it reuses the saved ALS model). Edit
   the trade-off to `<run>/models/gem_boost/` and, once a strength is chosen,
   `<run>/models/als_gem/bundle_candidates`.
 - Tests: `tests/test_als.py` (ratings, scoring, and fold-in checked against Spark's own factors).
+  `tests/test_bundles.py` (discount, budgets, bundle rules, checks),
+  `tests/test_bundle_rules.py` (FP-Growth transactions and rules, rule per bundle, reason text).
+- `07_bundles` runs after `05_recommendations` and needs `bundle_data.json(.gz)` in `raw_dir`.
+- `08_bundle_rules` runs after `07_bundles`; rerunning 07 empties `bundle_reason` again, so rerun 08 after it.
 
 The content model and the blend are planned by their owners (see the sprint plan).

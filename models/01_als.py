@@ -86,7 +86,7 @@ if __name__ == "__main__":
 # %%
 if __name__ == "__main__":
     RUNS = [
-        dict(option='preference_weight', rank=64, reg_param=0.05, alpha=10, negative=0.0),
+        dict(option='preference_weight', rank=64, reg_param=0.05, alpha=20, negative=0.0),  # chosen (grid below)
     ]
     # RUNS = [dict(option=o, rank=64, reg_param=0.05, alpha=a, negative=0.0)
     #         for o in als.RATING_OPTIONS for a in [5, 10, 20, 40]]

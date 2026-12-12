@@ -64,7 +64,7 @@ if __name__ == "__main__":
 
 # %%
 if __name__ == "__main__":
-    STRENGTHS = [0, 0.25, 0.5, 1, 2, 4]
+    STRENGTHS = [0, 4, 8, 16]
     K_FADE = 100
     max_k = max(ks)
     base = als.model_name(fm.params) if 'option' in fm.params else 'als'
@@ -134,7 +134,7 @@ if __name__ == "__main__":
 
 # %%
 if __name__ == "__main__":
-    CHOSEN_STRENGTH = None   # e.g. 0.5 after reading the curve
+    CHOSEN_STRENGTH = 4   # chosen on validation: -2.3 points hit@20, ~3x lesser-known hits
     CANDIDATE_K = 200
     if CHOSEN_STRENGTH is not None:
         boost = als.gem_boost(popularity, CHOSEN_STRENGTH, K_FADE)
