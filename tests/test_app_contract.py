@@ -83,6 +83,45 @@ def first_owner_row(frame):
     return int((frame['library_owned_games'] > 0).to_numpy().argmax())
 
 
+KEY = ['user_id', 'model', 'bundle_rank']
+
+
+def first_bundle(frame, games=4, widened=False):
+    """Mask of the rows of the first bundle with `games` games (and that budget_widened)."""
+    sizes = frame.groupby(KEY)['position'].transform('size')
+    first = frame[(sizes == games) & (frame['budget_widened'] == widened)].iloc[0]
+    return (frame[KEY] == first[KEY]).all(axis=1)
+
+
+def on_first_bundle(**values):
+    """Set columns on every row of the first 4-game bundle; callables get the current column."""
+    def mutate(frame):
+        rows = first_bundle(frame)
+        for column, value in values.items():
+            frame.loc[rows, column] = value(frame.loc[rows, column]) if callable(value) else value
+        return frame
+    return mutate
+
+
+def drop_position(position, games=4):
+    def mutate(frame):
+        return frame[~(first_bundle(frame, games) & (frame['position'] == position))]
+    return mutate
+
+
+def repeat_a_game(frame):
+    """Put a game of a player's bundle 1 into their bundle 2 (same model), keeping the money consistent."""
+    second = frame[frame['bundle_rank'] == 2].iloc[0]
+    same = (frame['user_id'] == second['user_id']) & (frame['model'] == second['model'])
+    source = frame[same & (frame['bundle_rank'] == 1) & (frame['position'] == 2)].iloc[0]
+    target = frame.index[same & (frame['bundle_rank'] == 2) & (frame['position'] == 2)][0]
+    frame.loc[target, ['item_id', 'list_price']] = [source['item_id'], source['list_price']]
+    rows = same & (frame['bundle_rank'] == 2)
+    total = round(frame.loc[rows, 'list_price'].sum(), 2)
+    frame.loc[rows, ['list_total', 'bundle_price', 'budget_widened']] = [total, round(total * 0.75, 2), True]
+    return frame
+
+
 BROKEN = {
     'missing column': ('player_profile', lambda f: f.drop(columns='backlog_share'), 'missing columns'),
     'extra column': ('player_profile', lambda f: f.assign(steam_id='76561197970982479'), 'not in the contract'),
@@ -100,7 +139,25 @@ BROKEN = {
     'score above clip': ('player_genres', set_value('exposure_score', 0, 2.0), 'above 1.5'),
     'NaN instead of null': ('player_genres', with_nan, 'NaN'),
     'play status mismatch': ('player_library', lambda f: f.assign(play_status='played'), 'play_status does not match'),
-    'bundle of two': ('bundles', set_value('item_ids', 0, ['900000', '900010']), 'without 3-5 items'),
+    'bundle of two': ('bundles', lambda f: drop_position(3, games=3)(f), 'without 3-5 games'),
+    'bundle position gap': ('bundles', drop_position(2), 'position is not 1..n without gaps'),
+    'bundle value differs between rows': ('bundles', lambda f: f.assign(
+        budget_high=f['budget_high'].where(f.index != f.index[0], f['budget_high'].iat[0] + 5)),
+        'budget_high differs between the rows of one bundle'),
+    'game twice in a player\'s bundles': ('bundles', repeat_a_game, "appears twice in one player's bundles"),
+    'bundle total not the sum': ('bundles', on_first_bundle(list_total=lambda t: t + 1.0), 'not the sum'),
+    'bundle price not total less discount': ('bundles', on_first_bundle(bundle_price=lambda p: p - 1.0,
+                                                                        budget_widened=True), 'less the discount'),
+    'bundle price above total': ('bundles', on_first_bundle(discount=0.0, bundle_price=lambda p: p * 2,
+                                                            budget_widened=True), 'above list_total'),
+    'bundle outside its band, not widened': ('bundles', on_first_bundle(budget_low=0.0, budget_high=1.0),
+                                             'outside the budget band but budget_widened is false'),
+    'unknown budget source': ('bundles', set_value('budget_source', 0, 'wallet'), 'not in'),
+    'genre_match in a bundle': ('bundles', set_value('reason_type', 0, 'genre_match'), 'not in'),
+    'because on a popular bundle game': ('bundles', lambda f: set_value(
+        'because_item_id', int((f['reason_type'] == 'popular').to_numpy().argmax()), '900000')(f),
+        'because_item_id is set for a reason other than'),
+    'discount above 1': ('bundles', set_value('discount', 0, 1.5), 'above 1.0'),
     'ndcg above hit rate': ('metrics', lambda f: f.assign(ndcg=f['hit_rate'] + 0.01), 'ndcg is above hit_rate'),
     'params not JSON': ('metrics', set_value('params', 0, 'rank=32'), 'not a JSON object'),
     'can_bundle mismatch': ('games', lambda f: f.assign(can_bundle=~f['can_bundle']), 'can_bundle is not'),
@@ -152,9 +209,30 @@ def point_to(frames, owned):
     return frames
 
 
-def wrong_list_total(frames):
-    frames['bundles']['list_total'] = frames['bundles']['list_total'] + 1.0
-    frames['bundles']['bundle_price'] = frames['bundles']['bundle_price'] * 0  # keep bundle_price <= list_total
+def wrong_list_price(frames):
+    """A bundle game priced $1 above games, with list_total and bundle_price that add up to it."""
+    bundles = frames['bundles']
+    rows = first_bundle(bundles)
+    bundles.loc[bundles.index[rows][0], 'list_price'] += 1.0
+    total = round(bundles.loc[rows, 'list_price'].sum(), 2)
+    bundles.loc[rows, ['list_total', 'bundle_price', 'budget_widened']] = [total, round(total * 0.75, 2), True]
+    return frames
+
+
+def anchor_not_first(frames):
+    """Swap positions 1 and 2 of a bundle: a lesser-known game at position 1."""
+    bundles = frames['bundles']
+    rows = first_bundle(bundles)
+    bundles.loc[rows, 'position'] = bundles.loc[rows, 'position'].map({1: 2, 2: 1}).fillna(bundles.loc[rows, 'position'])
+    bundles['position'] = bundles['position'].astype('int64')
+    return frames
+
+
+def bundle_because_not_owned(frames):
+    bundles, library = frames['bundles'], frames['player_library']
+    row = bundles.index[bundles['because_item_id'].notna()][0]
+    mine = set(library.loc[library['user_id'] == bundles.at[row, 'user_id'], 'item_id'])
+    bundles.at[row, 'because_item_id'] = next(i for i in frames['games']['item_id'] if i not in mine)
     return frames
 
 
@@ -164,7 +242,7 @@ def settings_with(**values):
 
 def unbundleable_bundle_game(frames):
     games = frames['games']
-    row = games.index[games['item_id'] == frames['bundles']['item_ids'].iat[0][0]][0]
+    row = games.index[games['item_id'] == frames['bundles']['item_id'].iat[0]][0]
     for column, value in [('list_price', None), ('can_price', False), ('can_bundle', False), ('can_anchor', False)]:
         games[column] = games[column].astype(object)
         games.at[row, column] = value
@@ -178,7 +256,10 @@ CROSS = {
                      'not in games'),
     'unknown player': (lambda f: {**f, 'player_genres': set_value('user_id', 0, 'u000000000000')(f['player_genres'])},
                        'not in player_profile'),
-    'bundle total': (wrong_list_total, 'sum of the games'),
+    'bundle price not as in games': (wrong_list_price, 'bundles: list_price differs from games'),
+    'bundle anchor not an anchor': (anchor_not_first, 'position 1 is not an anchor'),
+    'bundle because game not owned': (bundle_because_not_owned,
+                                      'bundles: 1 because_item_id values the player does not own'),
     'library and profile disagree': (lambda f: {**f, 'player_library': f['player_library'].iloc[1:]},
                                      'differ from player_profile'),
     'tiers not from the edges': (settings_with(user_tier_low=2, user_tier_high=3), 'user_tier does not follow'),
@@ -209,6 +290,26 @@ def test_mock_because_items_are_owned_and_named(frames):
     assert recs['because_item_id'].notna().any() and recs['user_id'].nunique() == len(frames['player_profile'])
     als = set(recs.loc[recs['model'] == 'als_preference_weight_r64_a20', 'user_id'])
     assert 0 < len(als) < len(frames['player_profile'])   # some players fall back to the default model
+
+
+def test_bundle_money_checks_allow_cent_rounding(frames):
+    bundles = frames['bundles'].copy(deep=True)
+    rows = first_bundle(bundles)
+    bundles.loc[rows, 'list_total'] += 0.01                                 # a cent off the sum
+    bundles.loc[rows, 'bundle_price'] += 0.01                               # a cent off total x (1 - discount)
+    edge = first_bundle(bundles, games=3)
+    bundles.loc[edge, 'budget_high'] = bundles.loc[edge, 'bundle_price'] - 0.01  # a cent over the band
+    assert contract.validate_table('bundles', to_arrow(bundles)) == []
+
+
+def test_mock_bundles_follow_track_a(frames):
+    bundles, games = frames['bundles'], frames['games'].set_index('item_id')
+    one = bundles.drop_duplicates(KEY)
+    assert set(bundles['model']) == {'global_popularity', 'als_preference_weight_r64_a20_gem4'}
+    assert games.loc[bundles.loc[bundles['position'] == 1, 'item_id'], 'can_anchor'].all()
+    assert one['budget_widened'].any() and set(one['budget_source']) == {'own_library', 'all_players'}
+    assert one['bundle_reason'].notna().any() and one['bundle_reason'].isna().any()
+    assert (one['discount'] == 0.25).all()
 
 
 @pytest.mark.parametrize('case', CROSS, ids=list(CROSS))

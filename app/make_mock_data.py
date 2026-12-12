@@ -39,10 +39,21 @@ POP, GENRE, ALS, ALS_GEM, BLEND = MODELS = (
 LABELS = {POP: 'Popular', GENRE: 'Popular in your genre', ALS: 'ALS', ALS_GEM: 'ALS + gem boost',
           BLEND: 'Blend (final)'}
 DEFAULT_MODEL = BLEND
-BUNDLE_MODEL = ALS_GEM  # Track A builds bundles from <run>/models/als_gem/bundle_candidates
+BUNDLE_MODEL = ALS_GEM  # Track A (models/07_bundles): bundles from the gem model, and from POP for everyone
 GEM_BONUS = 0.15   # mock gem boost: added to the score of games outside the popular band
 BLEND_K = 10       # mock blend: the ALS part weighs n / (n + BLEND_K) for n liked games
-BUDGETS = ((0.0, 20.0), (20.0, 40.0), (40.0, 80.0))
+# Track A's bundle rules (models/bundles.py on the KC branch), copied in short for the mock
+GEM_BANDS = ('mid', 'niche')
+BUNDLE_SIZE = (3, 5)
+BUNDLE_TARGET_SIZE = 4
+MAX_POPULAR = 2
+N_BUNDLES = 3
+WIDEN_STEPS = (1.0, 1.25, 1.5, 1.75, 2.0)
+MIN_PRICED_GAMES = 3
+ANCHOR_TRIES = 10
+BUDGET_QUANTILES = (0.25, 0.75)
+BUNDLE_DISCOUNT = 0.25   # the median discount of real 3-5 game bundles in bundle_data
+DEEP_CANDIDATES = 30     # mock gem candidates after the top 20 (popularity order, generic reasons)
 METRIC_KS = (10, 20, 50)
 RUN_ID = 'mock-run'
 EXPORTED_AT = '2026-12-04T00:00:00Z'  # fixed, so the files are reproducible
@@ -252,32 +263,132 @@ def make_models():
                          'position': pd.Series(range(1, len(MODELS) + 1), dtype='int64')})
 
 
-def make_bundles(rng, recs, games):
+def budget_bands(profile, library, games):
+    """Budget band per player as Track A's models/bundles.py budget_bands: the 25th-75th percentile of the
+    list prices of the paid games a player owns, times BUNDLE_TARGET_SIZE (floor / ceil to whole dollars);
+    fewer than MIN_PRICED_GAMES paid games -> the band over every player's paid games ('all_players')."""
     price = games.set_index('item_id')['list_price']
-    priced = recs[(recs['model'] == BUNDLE_MODEL) & (recs['item_id'].map(price) > 0)]
+    paid = library.assign(list_price=library['item_id'].map(price))
+    paid = paid[paid['list_price'] > 0]
+    pooled = paid['list_price'].quantile(BUDGET_QUANTILES).to_numpy()
+    per_player = paid.groupby('user_id')['list_price']
+    bands = {}
+    for user_id in profile['user_id']:
+        mine = per_player.get_group(user_id) if user_id in per_player.groups else pd.Series(dtype=float)
+        own = len(mine) >= MIN_PRICED_GAMES
+        q_low, q_high = mine.quantile(BUDGET_QUANTILES).to_numpy() if own else pooled
+        low = float(math.floor(q_low * BUNDLE_TARGET_SIZE))
+        bands[user_id] = (low, max(float(math.ceil(q_high * BUNDLE_TARGET_SIZE)), low),
+                          'own_library' if own else 'all_players')
+    return bands
+
+
+def one_bundle(cands, free, low, high):
+    """Positions into `cands` of one bundle whose discounted price is inside [low, high], anchor first, or None.
+
+    Track A's rule in short: the best-ranked anchor that fits, lesser-known picks up to BUNDLE_TARGET_SIZE
+    games, more games (at most MAX_POPULAR popular ones) until there are 3 and the price reaches `low`.
+    """
+    keep = 1 - BUNDLE_DISCOUNT
+    anchors = (i for i in range(len(cands)) if free[i] and cands[i]['anchor'] and cands[i]['price'] * keep <= high)
+    for tries, a in enumerate(anchors):
+        if tries >= ANCHOR_TRIES:
+            return None
+        picks, total = [a], cands[a]['price']
+
+        def add(order, done):
+            nonlocal total
+            for i in order:
+                if done():
+                    return
+                popular = sum(not cands[p]['gem'] for p in picks)
+                if (free[i] and i not in picks and (total + cands[i]['price']) * keep <= high
+                        and (cands[i]['gem'] or popular < MAX_POPULAR)):
+                    picks.append(i)
+                    total += cands[i]['price']
+        gems = [i for i in range(len(cands)) if cands[i]['gem']]
+        others = [i for i in range(len(cands)) if not cands[i]['gem']]
+        add(gems, lambda: len(picks) >= BUNDLE_TARGET_SIZE)
+        add(others, lambda: len(picks) >= BUNDLE_SIZE[0])
+        add(gems + others, lambda: len(picks) >= BUNDLE_SIZE[1] or total * keep >= low)
+        if BUNDLE_SIZE[0] <= len(picks) <= BUNDLE_SIZE[1] and low <= round(total * keep, 2) <= high:
+            return picks
+    return None
+
+
+def player_bundles(cands, band):
+    """Up to N_BUNDLES bundles from one player's ranked candidates, no game used twice; widened bands flagged."""
+    low, high, _ = band
+    free = [True] * len(cands)
+    found = []
+    for _ in range(N_BUNDLES):
+        for factor in WIDEN_STEPS:
+            picks = one_bundle(cands, free, low / factor, high * factor)
+            if picks is not None:
+                found.append((picks, factor > 1.0))
+                for i in picks:
+                    free[i] = False
+                break
+        else:
+            break
+    return found
+
+
+def make_bundles(rng, profile, library, games, recs):
+    """Bundles shaped like Track A's models/07_bundles output (one row per bundle game).
+
+    ALS + gem boost from each player's gem list (players without an ALS list get none, as in the real run);
+    global popularity for every player from the most-played priced games they do not own. About 40% of the
+    bundles get a co-play sentence like 08_bundle_rules writes; the numbers in it are made up.
+    """
+    info = games.set_index('item_id')
+    names = info['name']
+    priced = info[info['can_bundle'] & (info['list_price'] > 0)]
+    by_pop = priced.sort_values(['train_players'], ascending=False, kind='stable').index.tolist()
+    owned = library.groupby('user_id')['item_id'].agg(set)
+    gem_lists = {u: g.sort_values('rank') for u, g in recs[recs['model'] == BUNDLE_MODEL].groupby('user_id')}
+    bands = budget_bands(profile, library, games)
+
+    def cand(item, reason, because):
+        return {'item': item, 'price': float(info.at[item, 'list_price']), 'anchor': bool(info.at[item, 'can_anchor']),
+                'gem': info.at[item, 'popularity_band'] in GEM_BANDS, 'reason': reason, 'because': because}
+
     rows = []
-    for user_id, picks in priced.groupby('user_id', sort=True):
-        picks = picks.sort_values('rank')
-        bundle_rank = 0
-        for low, high in BUDGETS:
-            discount = float(rng.choice([0.10, 0.15, 0.20, 0.25]))
-            chosen, total = [], 0.0
-            for r in picks.itertuples():
-                cost = price[r.item_id]
-                if (total + cost) * (1 - discount) <= high:
-                    chosen.append(r)
-                    total += cost
-                if len(chosen) == 5:
-                    break
-            bundle_price = round(total * (1 - discount), 2)
-            if len(chosen) < 3 or bundle_price < low:
+    for user_id in profile['user_id']:
+        mine = owned.get(user_id, set())
+        lists = {}
+        if user_id in gem_lists:  # the top 20, then deeper candidates (Track A reads the top 200)
+            top = [cand(r.item_id, r.reason_type, r.because_item_id)
+                   for r in gem_lists[user_id].itertuples() if r.item_id in priced.index]
+            seen = set(gem_lists[user_id]['item_id'])
+            deeper = [item for item in by_pop if item not in mine and item not in seen][:DEEP_CANDIDATES]
+            lists[BUNDLE_MODEL] = top + [
+                cand(item, 'hidden_gem' if info.at[item, 'popularity_band'] in GEM_BANDS else 'similar_players', None)
+                for item in deeper]
+        lists[POP] = [cand(item, 'popular', None) for item in by_pop if item not in mine]
+        for model in [POP, BUNDLE_MODEL]:
+            cands = lists.get(model)
+            if not cands:
                 continue
-            bundle_rank += 1
-            rows.append({'user_id': user_id, 'model': BUNDLE_MODEL, 'bundle_rank': bundle_rank,
-                         'item_ids': [r.item_id for r in chosen], 'list_total': round(total, 2),
-                         'bundle_price': bundle_price, 'budget_low': low, 'budget_high': high,
-                         'reasons': [r.reason_text for r in chosen]})
-    return pd.DataFrame(rows)[TABLES['bundles'].column_names]
+            for rank, (picks, widened) in enumerate(player_bundles(cands, bands[user_id]), start=1):
+                chosen = [cands[i] for i in picks]
+                total = round(sum(c['price'] for c in chosen), 2)
+                reason = None
+                if rng.random() < 0.4:
+                    first, second = chosen[0], next((c for c in chosen[1:] if c['gem']), chosen[1])
+                    reason = (f'Players who play {names[first["item"]]} are {rng.uniform(1.5, 4.0):.1f}x as likely '
+                              f'to also play {names[second["item"]]} ({rng.uniform(0.1, 0.4):.0%} of them do).')
+                for position, c in enumerate(chosen, start=1):
+                    rows.append({'user_id': user_id, 'model': model, 'bundle_rank': rank, 'position': position,
+                                 'item_id': c['item'], 'list_price': c['price'], 'reason_type': c['reason'],
+                                 'because_item_id': c['because'], 'list_total': total,
+                                 'bundle_price': round(total * (1 - BUNDLE_DISCOUNT), 2),
+                                 'discount': BUNDLE_DISCOUNT, 'budget_low': bands[user_id][0],
+                                 'budget_high': bands[user_id][1], 'budget_source': bands[user_id][2],
+                                 'budget_widened': widened, 'bundle_reason': reason})
+    bundles = pd.DataFrame(rows)
+    bundles['reason_text'] = reason_texts(bundles, names.dropna(), pd.Series(dtype=object))
+    return bundles[TABLES['bundles'].column_names]
 
 
 def make_metrics(rng, profile):
@@ -347,7 +458,8 @@ def make_tables(seed=SEED) -> dict:
         'games': games,
         'models': make_models(),
         'recommendations': recs,
-        'bundles': make_bundles(np.random.default_rng([seed, 1]), recs, games),  # own stream: bundle changes leave the rest alone
+        # own stream: bundle changes leave the rest alone
+        'bundles': make_bundles(np.random.default_rng([seed, 1]), profile, library, games, recs),
         'metrics': make_metrics(rng, profile),
         'run_settings': make_run_settings(),
     }

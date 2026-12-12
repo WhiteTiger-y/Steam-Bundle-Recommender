@@ -2,7 +2,9 @@
 another model, one bundle's games table, and its price and budget summary. The Bundles page calls these;
 tests/test_app_bundles.py tests them.
 
-Prices stay floats here (NaN when unknown); only ``money`` and the page turn them into text.
+The ``bundles`` table has one row per bundle game (Track A's format): a bundle is the rows of one
+(user_id, model, bundle_rank), in ``position`` order, and position 1 is the anchor. Prices stay floats
+here; only ``money`` and the page turn them into text.
 """
 from dataclasses import dataclass
 
@@ -12,14 +14,23 @@ from app.backlog import display_name
 from app.contract import MONEY_TOLERANCE
 from app.recommendations import ModelChoices, genres_text, model_choices
 
-GEM_BANDS = ('mid', 'niche')  # lesser-known bands; Track B's hidden_gem reason uses the same rule
-TABLE_COLUMNS = ['Game', 'Hidden gem', 'Genres', 'Price', 'Why']
+GEM_BANDS = ('mid', 'niche')  # lesser-known bands; Track A's and Track B's hidden_gem use the same rule
+PREFERRED_BUNDLE_MODEL = 'als_preference_weight_r64_a20_gem4'  # Track A: the Bundles page shows this first
+FALLBACK_BUNDLE_MODEL = 'global_popularity'                    # Track A: bundles for almost every player
+TABLE_COLUMNS = ['Game', 'Anchor', 'Hidden gem', 'Genres', 'Price', 'Why']
+BUNDLE_KEY = ['user_id', 'model', 'bundle_rank']
+BUDGET_SOURCE_TEXT = {
+    'own_library': 'Budget estimated from your library',
+    'all_players': 'Typical player budget (too few paid games in your library to estimate one)',
+}
+DISCOUNT_NOTE = 'the typical discount of real 3–5 game Steam bundles in our data'
 
 
 def bundle_choices(models: pd.DataFrame, bundles: pd.DataFrame) -> ModelChoices | None:
     """The picker for the Bundles page: only models that have bundles, in ``models`` order (models missing
-    from ``models``, allowed when it is empty, go last by name, labelled with their name). The default is the
-    ``models`` default when it has bundles, else the first model that has some. None when bundles is empty.
+    from ``models``, allowed when it is empty, go last by name, labelled with their name). The default is
+    PREFERRED_BUNDLE_MODEL when it has bundles, else the ``models`` default when that has some, else the
+    first model that has some. None when bundles is empty.
     """
     present = set(bundles['model'])
     if not present:
@@ -28,40 +39,59 @@ def bundle_choices(models: pd.DataFrame, bundles: pd.DataFrame) -> ModelChoices 
     known = [m for m in every.names if m in present] if every else []
     names = known + sorted(present - set(known))
     labels = {m: (every.labels[m] if every and m in every.labels else m) for m in names}
-    default = every.default if every and every.default in present else names[0]
+    if PREFERRED_BUNDLE_MODEL in present:
+        default = PREFERRED_BUNDLE_MODEL
+    else:
+        default = every.default if every and every.default in present else names[0]
     return ModelChoices(names=names, labels=labels, default=default)
 
 
 def player_bundles(bundles: pd.DataFrame, user_id: str, model: str) -> pd.DataFrame:
-    """The player's bundles from one model, in bundle_rank order (empty when there are none)."""
+    """The player's bundle rows from one model, in bundle_rank then position order (empty when none)."""
     rows = bundles[(bundles['user_id'] == user_id) & (bundles['model'] == model)]
-    return rows.sort_values('bundle_rank', kind='stable').reset_index(drop=True)
+    return rows.sort_values(['bundle_rank', 'position'], kind='stable').reset_index(drop=True)
+
+
+def split_bundles(rows: pd.DataFrame) -> list:
+    """One frame per bundle (bundle_rank order), each in position order."""
+    ordered = rows.sort_values(['bundle_rank', 'position'], kind='stable')
+    return [group.reset_index(drop=True) for _, group in ordered.groupby('bundle_rank', sort=True)]
 
 
 @dataclass(frozen=True)
 class ShownBundles:
     model: str            # the model whose bundles are shown
-    rows: pd.DataFrame    # rows of bundles, bundle_rank order
+    rows: pd.DataFrame    # their rows, bundle_rank then position order
     fell_back: bool       # the chosen model had none for this player, so ``model`` is another one
+
+    @property
+    def bundles(self) -> list:
+        return split_bundles(self.rows)
 
 
 def bundles_to_show(bundles: pd.DataFrame, user_id: str, model: str, choices: ModelChoices) -> ShownBundles:
-    """The chosen model's bundles, or else those of another model in ``choices`` (the default first, then
-    picker order) that has some for this player. If none has any, ``rows`` is empty and ``fell_back`` is False.
+    """The chosen model's bundles, or else those of another model in ``choices`` that has some for this player:
+    FALLBACK_BUNDLE_MODEL first, then the default, then picker order. If none has any, ``rows`` is empty and
+    ``fell_back`` is False.
     """
     rows = player_bundles(bundles, user_id, model)
     if rows.empty:
-        for other in [choices.default] + choices.names:
-            if other != model:
+        for other in [FALLBACK_BUNDLE_MODEL, choices.default] + choices.names:
+            if other != model and other in choices.names:
                 found = player_bundles(bundles, user_id, other)
                 if not found.empty:
                     return ShownBundles(other, found, True)
     return ShownBundles(model, rows, False)
 
 
-def fallback_message(choices: ModelChoices, chosen: str, shown: str) -> str:
-    return (f'**{choices.labels[chosen]}** has no bundles for this player. '
-            f'Showing bundles from **{choices.labels[shown]}** instead.')
+def fallback_message(choices: ModelChoices, chosen: str, shown: str, has_list: bool) -> str:
+    """Why another model's bundles are shown. ``has_list``: the chosen model has recommendations for the
+    player (ALS models need a liked training game; without a list there can be no bundles from them)."""
+    if not has_list:
+        return (f'**{choices.labels[chosen]}** needs at least one game the player liked in training, '
+                f'so these bundles come from **{choices.labels[shown]}**.')
+    return (f'**{choices.labels[chosen]}** has no bundles for this player, '
+            f'so these come from **{choices.labels[shown]}**.')
 
 
 def gem_flags(item_ids, games: pd.DataFrame) -> list:
@@ -70,22 +100,18 @@ def gem_flags(item_ids, games: pd.DataFrame) -> list:
     return bands.isin(GEM_BANDS).tolist()
 
 
-def bundle_table(bundle: pd.Series, games: pd.DataFrame) -> pd.DataFrame:
-    """One bundle's games for display (TABLE_COLUMNS), in the bundle's order.
-
-    Price is a float (0 when free), NaN when not known; the contract
-    guarantees bundled games have a price, but a game missing from games
-    still shows rather than failing.
-    """
-    ids = list(bundle['item_ids'])
-    info = games.set_index('item_id')[['name', 'genres_clean', 'list_price', 'can_price']].reindex(ids)
-    prices = info['list_price'].where(info['can_price'].eq(True))
+def bundle_table(bundle: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """One bundle's games for display (TABLE_COLUMNS), in position order; Price is the row's list_price."""
+    bundle = bundle.sort_values('position', kind='stable')
+    ids = bundle['item_id'].tolist()
+    info = games.set_index('item_id')[['name', 'genres_clean']].reindex(ids)
     return pd.DataFrame({
         'Game': [display_name(n, i) for n, i in zip(info['name'], ids)],
+        'Anchor': (bundle['position'] == 1).tolist(),
         'Hidden gem': gem_flags(ids, games),
         'Genres': [genres_text(g) for g in info['genres_clean']],
-        'Price': prices.astype(float).to_list(),
-        'Why': list(bundle['reasons']),
+        'Price': bundle['list_price'].astype(float).tolist(),
+        'Why': bundle['reason_text'].tolist(),
     }, columns=TABLE_COLUMNS)
 
 
@@ -96,22 +122,31 @@ class BundleSummary:
     list_total: float
     bundle_price: float
     saving: float          # list_total - bundle_price, never below 0
-    saving_share: float    # saving / list_total; 0 when list_total is 0
+    discount: float        # the bundle's discount, a fraction
     budget_low: float
     budget_high: float
+    budget_source: str     # own_library | all_players
+    widened: bool          # the band was widened to find this bundle
     fits: bool             # bundle_price is at most budget_high (a cheaper bundle still fits)
     over_by: float         # how far bundle_price is above budget_high; 0 when it fits
+    under_by: float        # how far bundle_price is below budget_low; 0 when it is not
+    bundle_reason: str | None
 
 
-def summarize(bundle: pd.Series, games: pd.DataFrame) -> BundleSummary:
-    total, price = float(bundle['list_total']), float(bundle['bundle_price'])
-    low, high = float(bundle['budget_low']), float(bundle['budget_high'])
-    saving = max(round(total - price, 2), 0.0)
+def summarize(bundle: pd.DataFrame, games: pd.DataFrame) -> BundleSummary:
+    first = bundle.iloc[0]
+    total, price = float(first['list_total']), float(first['bundle_price'])
+    low, high = float(first['budget_low']), float(first['budget_high'])
     fits = price <= high + MONEY_TOLERANCE
+    under = price < low - MONEY_TOLERANCE
+    reason = first['bundle_reason']
     return BundleSummary(
-        games=len(bundle['item_ids']), gems=int(sum(gem_flags(bundle['item_ids'], games))),
-        list_total=total, bundle_price=price, saving=saving, saving_share=saving / total if total > 0 else 0.0,
-        budget_low=low, budget_high=high, fits=fits, over_by=0.0 if fits else round(price - high, 2))
+        games=len(bundle), gems=int(sum(gem_flags(bundle['item_id'], games))),
+        list_total=total, bundle_price=price, saving=max(round(total - price, 2), 0.0),
+        discount=float(first['discount']), budget_low=low, budget_high=high,
+        budget_source=str(first['budget_source']), widened=bool(first['budget_widened']),
+        fits=fits, over_by=0.0 if fits else round(price - high, 2), under_by=round(low - price, 2) if under else 0.0,
+        bundle_reason=None if pd.isna(reason) or not str(reason).strip() else str(reason))
 
 
 def money(value: float) -> str:
@@ -126,15 +161,33 @@ def budget_range(summary: BundleSummary) -> str:
 
 
 def budget_text(summary: BundleSummary) -> str:
-    """One line on the budget: the range and whether the bundle fits (plain text; see ``markdown_safe``)."""
-    if summary.fits:
-        return f'✅ Fits the budget ({budget_range(summary)})'
-    return f'⚠️ {money(summary.over_by)} over the budget ({budget_range(summary)})'
+    """One line on the budget: the range, whether the bundle fits, and whether the band was widened
+    (plain text; see ``markdown_safe``)."""
+    band = budget_range(summary)
+    widened = 'Budget widened to find a bundle: ' if summary.widened else ''
+    if not summary.fits:
+        return f'⚠️ {widened}{money(summary.over_by)} over the budget ({band})'
+    if summary.widened and summary.under_by:
+        return f'ℹ️ {widened}{money(summary.under_by)} below the budget ({band})'
+    if summary.widened:
+        return f'✅ Fits the budget ({band}); the budget was widened while building it'
+    return f'✅ Fits the budget ({band})'
+
+
+def budget_source_text(summary: BundleSummary) -> str:
+    return BUDGET_SOURCE_TEXT.get(summary.budget_source, 'Budget')
+
+
+def discount_text(summary: BundleSummary) -> str:
+    return f'🏷️ {summary.discount:.0%} bundle discount'
 
 
 def markdown_safe(text: str) -> str:
-    """Escape dollar signs: Streamlit markdown reads $...$ as LaTeX."""
-    return text.replace('$', r'\$')
+    """Escape what Streamlit markdown would format: $...$ is LaTeX, and *, _, `, [, ], ~ are markdown
+    (game names inside bundle_reason can hold any of them)."""
+    for char in '\\$*_`[]~':
+        text = text.replace(char, '\\' + char)
+    return text
 
 
 def bundle_heading(rank: int, summary: BundleSummary) -> str:

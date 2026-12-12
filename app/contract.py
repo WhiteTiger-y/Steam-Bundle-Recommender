@@ -52,6 +52,8 @@ PREFERENCE_LABELS = ('like', 'not_like', 'inferred_like', 'unknown')
 POPULARITY_BANDS = ('popular', 'mid', 'niche')
 REASON_TYPES = ('similar_players', 'genre_match', 'popular', 'hidden_gem')  # models/reasons.py REASON_TYPES
 BECAUSE_REASONS = ('similar_players', 'hidden_gem')   # the reasons that may name a because_item_id
+BUNDLE_REASON_TYPES = ('similar_players', 'popular', 'hidden_gem')  # models/07_bundles (Track A)
+BUDGET_SOURCES = ('own_library', 'all_players')       # models/bundles.py budget_bands
 ANSWER_SETS = ('all', 'recommendable', 'bundle', 'strong', 'less_popular')  # evaluation/harness.py ANSWER_SETS
 SPLITS = ('validation', 'test')
 RUN_MODES = ('sample', 'full', 'mock')
@@ -59,6 +61,8 @@ TIMESTAMP_PATTERN = r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 GENRE_SCORE_RANGE = (-1.0, 1.5)                       # genre_score_clip
 BUNDLE_SIZE = (3, 5)
 MONEY_TOLERANCE = 0.011                               # rounding to cents
+BUNDLE_COLUMNS = ('list_total', 'bundle_price', 'discount', 'budget_low', 'budget_high', 'budget_source',
+                  'budget_widened', 'bundle_reason')  # one value per bundle, repeated on each of its rows
 SHARE_TOLERANCE = 1e-6
 
 ARROW_TYPES = {
@@ -166,16 +170,28 @@ TABLES = {t.name: t for t in [
                    'hidden_gem.'),
         Column('reason_text', 'string', doc='One readable sentence for the app.'),
     )),
-    Table('bundles', 'Bundles per (player, model).', ('user_id', 'model', 'bundle_rank'), (
+    Table('bundles', 'One row per bundle game, per (player, model, bundle).',
+          ('user_id', 'model', 'bundle_rank', 'position'), (
         _user(),
         Column('model', 'string', doc='Model whose recommendations fill the bundle.'),
-        Column('bundle_rank', 'int64', min=1, doc='1 is best; 1..n without gaps.'),
-        Column('item_ids', 'list<string>', length=BUNDLE_SIZE, doc='3-5 distinct games.'),
-        Column('list_total', 'float64', min=0.0, doc='Sum of the games\' list prices.'),
-        Column('bundle_price', 'float64', min=0.0, doc='Price of the bundle; at most list_total.'),
-        Column('budget_low', 'float64', min=0.0, doc='Budget band the bundle was built for (low end).'),
+        Column('bundle_rank', 'int64', min=1, doc='1 is best; 1..n without gaps per (player, model).'),
+        Column('position', 'int64', min=1, doc='Place in the bundle, 1..n (3-5) without gaps; 1 is the anchor.'),
+        _item(),
+        Column('list_price', 'float64', min=0.0, doc='The game\'s list price, as in games.'),
+        Column('reason_type', 'string', allowed=BUNDLE_REASON_TYPES, doc='Why this game is in the bundle.'),
+        Column('because_item_id', 'string', nullable=True,
+               doc='An owned game the pick resembles; only for similar_players and hidden_gem.'),
+        Column('reason_text', 'string', doc='One readable sentence for the app.'),
+        Column('list_total', 'float64', min=0.0, doc='Sum of the bundle\'s list prices (same on every row).'),
+        Column('bundle_price', 'float64', min=0.0, doc='list_total less the discount, rounded to cents.'),
+        Column('discount', 'float64', min=0.0, max=1.0, doc='Bundle discount as a fraction, e.g. 0.25.'),
+        Column('budget_low', 'float64', min=0.0, doc='The player\'s budget band (low end), even when widened.'),
         Column('budget_high', 'float64', min=0.0, doc='Budget band (high end).'),
-        Column('reasons', 'list<string>', doc='One reason per game, in item_ids order.'),
+        Column('budget_source', 'string', allowed=BUDGET_SOURCES,
+               doc='own_library: from the player\'s paid games; all_players: the band over every player.'),
+        Column('budget_widened', 'bool', doc='The band was widened to find this bundle.'),
+        Column('bundle_reason', 'string', nullable=True,
+               doc='One sentence on why the games go together (FP-Growth co-play rule); null when none.'),
     )),
     Table('metrics', 'Evaluation results, one row per measurement.',
           ('run_id', 'model', 'split', 'answer_set', 'eval_group', 'k'), (
@@ -347,9 +363,9 @@ def _check_column(col, data):
     return problems
 
 
-def _count(mask, message):
+def _count(mask, message, unit='rows'):
     n = int(np.asarray(mask, dtype=bool).sum())
-    return [f'{message} ({n} rows)'] if n else []
+    return [f'{message} ({n} {unit})'] if n else []
 
 
 def _gapless(df, groups, rank, what):
@@ -403,13 +419,38 @@ def _recommendation_rules(df):
                      f'because_item_id is set for a reason other than {list(BECAUSE_REASONS)}'))
 
 
+BUNDLE_KEY = ['user_id', 'model', 'bundle_rank']
+
+
 def _bundle_rules(df):
-    sizes = df['item_ids'].map(len)
-    return (_count(df['item_ids'].map(lambda ids: len(set(ids))) != sizes, 'a bundle repeats a game')
-            + _count(df['reasons'].map(len) != sizes, 'reasons and item_ids differ in length')
-            + _count(df['budget_low'] > df['budget_high'], 'budget_low is above budget_high')
-            + _count(df['bundle_price'] > df['list_total'] + MONEY_TOLERANCE, 'bundle_price is above list_total')
-            + _gapless(df, ['user_id', 'model'], 'bundle_rank', 'player bundle lists'))
+    """Rows are bundle games; the per-bundle checks run on one row per bundle. Money checks allow cent rounding."""
+    groups = df.groupby(BUNDLE_KEY, dropna=False)
+    varies = groups[list(BUNDLE_COLUMNS)].nunique(dropna=False).gt(1)
+    problems = [f'{column} differs between the rows of one bundle ({int(n)} bundles)'
+                for column, n in varies.sum().items() if n]
+    one = df.drop_duplicates(BUNDLE_KEY).set_index(BUNDLE_KEY)
+    sums = groups['list_price'].sum().reindex(one.index)
+    sizes = groups.size().reindex(one.index)
+    price, total, low, high = one['bundle_price'], one['list_total'], one['budget_low'], one['budget_high']
+    inside = (price >= low - MONEY_TOLERANCE) & (price <= high + MONEY_TOLERANCE)
+    per_bundle = [
+        ((sizes < BUNDLE_SIZE[0]) | (sizes > BUNDLE_SIZE[1]), f'a bundle without {BUNDLE_SIZE[0]}-{BUNDLE_SIZE[1]} games'),
+        ((sums - total).abs() > MONEY_TOLERANCE, "list_total is not the sum of the bundle's list_price"),
+        (price > total + MONEY_TOLERANCE, 'bundle_price is above list_total'),
+        ((price - (total * (1 - one['discount'])).round(2)).abs() > MONEY_TOLERANCE,
+         'bundle_price is not list_total less the discount'),
+        (low > high, 'budget_low is above budget_high'),
+        (~one['budget_widened'].astype(bool) & ~inside,
+         'bundle_price is outside the budget band but budget_widened is false'),
+    ]
+    for mask, message in per_bundle:
+        problems += _count(mask, message, unit='bundles')
+    return (problems
+            + _gapless(df, BUNDLE_KEY, 'position', 'bundles')
+            + _gapless(one.reset_index(), ['user_id', 'model'], 'bundle_rank', 'player bundle lists')
+            + _count(df.duplicated(['user_id', 'model', 'item_id']), "a game appears twice in one player's bundles")
+            + _count(df['because_item_id'].notna() & ~df['reason_type'].isin(BECAUSE_REASONS),
+                     f'because_item_id is set for a reason other than {list(BECAUSE_REASONS)}'))
 
 
 def _metric_rules(df):
@@ -491,27 +532,24 @@ def _cross_table_problems(frames):
                 if n:
                     problems.append(f'{name}: {n} rows for players not in player_profile')
     games = frames.get('games')
-    picked = []  # (table, user_id, item_id) of recommended games
-    if 'recommendations' in frames:
-        picked.append(('recommendations', frames['recommendations'][['user_id', 'item_id']]))
-    if 'bundles' in frames:
-        exploded = frames['bundles'][['user_id', 'item_ids']].explode('item_ids').rename(columns={'item_ids': 'item_id'})
-        picked.append(('bundles', exploded))
-    because = None  # (user_id, item_id) of the owned games recommendations point to
-    if 'recommendations' in frames:
-        recs = frames['recommendations']
-        because = recs.loc[recs['because_item_id'].notna(), ['user_id', 'because_item_id']].rename(
-            columns={'because_item_id': 'item_id'})
+    picked = []   # (table, rows with user_id, item_id) of recommended games
+    because = []  # (table, user_id, item_id) of the owned games the reasons point to
+    for name in ['recommendations', 'bundles']:
+        if name in frames:
+            rows = frames[name]
+            picked.append((name, rows[['user_id', 'item_id']]))
+            because.append((name, rows.loc[rows['because_item_id'].notna(), ['user_id', 'because_item_id']].rename(
+                columns={'because_item_id': 'item_id'})))
     if games is not None:
         by_id = games.set_index('item_id')
         if 'player_library' in frames:
             n = int((~frames['player_library']['item_id'].isin(by_id.index)).sum())
             if n:
                 problems.append(f'player_library: {n} rows for games not in games')
-        if because is not None:
-            n = int((~because['item_id'].isin(by_id.index)).sum())
+        for name, pointers in because:
+            n = int((~pointers['item_id'].isin(by_id.index)).sum())
             if n:
-                problems.append(f'recommendations: {n} because_item_id values not in games')
+                problems.append(f'{name}: {n} because_item_id values not in games')
         for name, pairs in picked:
             known = pairs['item_id'].isin(by_id.index)
             if (~known).sum():
@@ -520,21 +558,7 @@ def _cross_table_problems(frames):
             if (~flags.astype(bool)).sum():
                 problems.append(f'{name}: {int((~flags.astype(bool)).sum())} games that cannot be recommended')
         if 'bundles' in frames:
-            bundles = frames['bundles']
-            items = exploded['item_id']
-            bundleable = by_id['can_bundle'].reindex(items[items.isin(by_id.index)]).astype(bool)
-            if (~bundleable).sum():
-                problems.append(f'bundles: {int((~bundleable).sum())} games that cannot be bundled (can_bundle)')
-            prices = by_id['list_price'].where(by_id['can_price'])
-
-            def total(ids):
-                values = prices.reindex(list(ids))
-                return np.nan if values.isna().any() else float(values.sum())
-            totals = bundles['item_ids'].map(total)
-            problems += [f'bundles: {p}' for p in _count(totals.isna(), 'a bundle has a game without a known price')]
-            problems += [f'bundles: {p}' for p in _count(
-                totals.notna() & ((bundles['list_total'] - totals).abs() > MONEY_TOLERANCE),
-                'list_total is not the sum of the games\' list prices')]
+            problems += [f'bundles: {p}' for p in _bundle_game_problems(frames['bundles'], by_id)]
     if 'player_library' in frames:
         library = frames['player_library']
         owned = pd.MultiIndex.from_frame(library[['user_id', 'item_id']])
@@ -542,10 +566,10 @@ def _cross_table_problems(frames):
             n = int(pd.MultiIndex.from_frame(pairs[['user_id', 'item_id']]).isin(owned).sum())
             if n:
                 problems.append(f'{name}: {n} recommended games the player already owns')
-        if because is not None and len(because):
-            n = int((~pd.MultiIndex.from_frame(because).isin(owned)).sum())
+        for name, pointers in because:
+            n = int((~pd.MultiIndex.from_frame(pointers).isin(owned)).sum()) if len(pointers) else 0
             if n:
-                problems.append(f'recommendations: {n} because_item_id values the player does not own')
+                problems.append(f'{name}: {n} because_item_id values the player does not own')
         if 'player_profile' in frames:
             counts = (library.assign(_played=library['play_status'] == 'played',
                                      _unplayed=library['play_status'] == 'unplayed')
@@ -568,6 +592,20 @@ def _cross_table_problems(frames):
     if 'run_settings' in frames and len(frames['run_settings']) == 1:
         problems += _settings_problems(run_settings(frames['run_settings']), frames)
     return problems
+
+
+def _bundle_game_problems(bundles, by_id):
+    """Bundle games against games (indexed by item_id): bundleable, priced as in games, a well-known anchor."""
+    rows = bundles[bundles['item_id'].isin(by_id.index)]
+    info = by_id.reindex(rows['item_id'])
+    prices = info['list_price'].where(info['can_price'].astype(bool)).to_numpy(dtype=float)
+    anchors = (rows['position'] == 1).to_numpy()
+    return (_count(~info['can_bundle'].astype(bool), 'games that cannot be bundled (can_bundle)')
+            + _count(np.isnan(prices), 'games without a known price')
+            + _count(np.abs(prices - rows['list_price'].to_numpy(dtype=float)) > MONEY_TOLERANCE,
+                     'list_price differs from games')
+            + _count(anchors & ~info['can_anchor'].astype(bool).to_numpy(),
+                     'the game at position 1 is not an anchor (can_anchor)'))
 
 
 def _settings_problems(settings, frames):
