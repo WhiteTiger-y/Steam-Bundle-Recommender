@@ -21,11 +21,13 @@ What it does:
   ``models/recommendations/`` into ``recommendations`` (top 20, demo players
   only, with ``reason_text`` built from ``reason_type`` and
   ``because_item_id``);
+- reads Track A's bundles in ``models/bundles/`` (one row per bundle game)
+  into ``bundles``: demo players, chosen models, ``reason_text`` from the same
+  templates; ``bundles_summary.json`` is not read;
 - writes ``metrics`` from the harness results in ``evaluation/`` for those
   models, validation and test;
 - writes empty tables, with a note, for whatever the run does not have yet
-  (an older run without ``models/`` or ``evaluation/``); ``bundles`` stays
-  empty until the bundle builder exists;
+  (an older run without ``models/``, ``models/bundles/`` or ``evaluation/``);
 - records the run's settings in ``run_settings``, so the app's tier, group and
   band labels match the run;
 - validates every table against the contract before writing anything.
@@ -57,6 +59,7 @@ REPORT = 'reports/03_user_cleaning.json'  # written when cleaning step 3 finishe
 EVALUATION = 'evaluation'                 # harness results, <model>__<split>.json (optional)
 CHOSEN_MODELS = 'models/chosen_models.json'  # Track B: the models the app offers (optional)
 RECOMMENDATIONS = 'models/recommendations'   # Track B: lists for every player, raw user IDs (optional)
+BUNDLES = 'models/bundles'                   # Track A: one row per bundle game, raw user IDs (optional)
 TOP_K = 20                                   # games per list the app shows
 
 # The Parquet folders read from the run, and the columns used from each.
@@ -73,6 +76,10 @@ SOURCES = {
 }
 OPTIONAL_SOURCES = {
     RECOMMENDATIONS: ['user_id', 'model', 'rank', 'item_id', 'score', 'reason_type', 'because_item_id'],
+    # every column of models/bundles.py OUTPUT_COLUMNS except anchor_item_id (= the game at position 1)
+    BUNDLES: ['user_id', 'model', 'bundle_rank', 'position', 'item_id', 'list_price', 'reason_type', 'because_item_id',
+              'list_total', 'bundle_price', 'discount', 'budget_low', 'budget_high', 'budget_source',
+              'budget_widened', 'bundle_reason'],
 }
 SETTINGS_KEYS = ('mode', 'user_tier_edges', 'eval_group_edges', 'popularity_band_edges', 'min_split_played_games',
                  'genre_score_clip')
@@ -266,18 +273,8 @@ def recommendations_table(run_dir: Path, ids: dict, models: pd.DataFrame | None,
     recs['user_id'] = recs['user_id'].map(ids)
     recs = recs.astype({'rank': 'int64', 'score': 'float64'})
 
-    games = frames['games'].set_index('item_id')
-    names = games['name'].dropna()
-    library = frames['player_library']
-    owned = pd.MultiIndex.from_frame(library[['user_id', 'item_id']])
-    pointer = recs['because_item_id'].notna()
-    good = (pd.MultiIndex.from_arrays([recs['user_id'], recs['because_item_id']]).isin(owned)
-            & recs['because_item_id'].isin(names.index) & recs['reason_type'].isin(BECAUSE_REASONS))
-    bad = pointer & ~good
-    if bad.any():
-        notes.append(f'set {int(bad.sum())} because_item_id values to null (not owned, unnamed, or not an ALS '
-                     'reason); those rows get the generic sentence')
-    recs['because_item_id'] = recs['because_item_id'].where(good, None)
+    names = game_names(frames)
+    notes += clean_because(recs, names, frames['player_library'])
     recs['reason_text'] = reason_texts(recs, names, main_genres(frames['player_genres']))
 
     players = len(ids)
@@ -288,6 +285,59 @@ def recommendations_table(run_dir: Path, ids: dict, models: pd.DataFrame | None,
                          + ('(the default model: nothing to fall back to)' if default
                             else '(the app shows the default model instead)'))
     return recs.sort_values(['user_id', 'model', 'rank'], ignore_index=True), notes
+
+
+def game_names(frames: dict) -> pd.Series:
+    return frames['games'].set_index('item_id')['name'].dropna()
+
+
+def clean_because(rows: pd.DataFrame, names: pd.Series, library: pd.DataFrame, what: str = '') -> list:
+    """Set because_item_id to null in place where the player does not own it, it has no name, or the reason
+    is not an ALS reason (those rows get the generic sentence); returns a note when any was nulled."""
+    owned = pd.MultiIndex.from_frame(library[['user_id', 'item_id']])
+    pointer = rows['because_item_id'].notna()
+    good = (pd.MultiIndex.from_arrays([rows['user_id'], rows['because_item_id']]).isin(owned)
+            & rows['because_item_id'].isin(names.index) & rows['reason_type'].isin(BECAUSE_REASONS))
+    bad = pointer & ~good
+    rows['because_item_id'] = rows['because_item_id'].where(good, None)
+    if not bad.any():
+        return []
+    return [f'{what}set {int(bad.sum())} because_item_id values to null (not owned, unnamed, or not an ALS '
+            'reason); those rows get the generic sentence']
+
+
+def bundles_table(run_dir: Path, ids: dict, models: pd.DataFrame | None, frames: dict
+                  ) -> tuple[pd.DataFrame | None, list]:
+    """Track A's bundles for the demo players (and chosen models, when there are any), anonymized, with
+    reason_text; notes. anchor_item_id is not read: the game at position 1 is the anchor. A bundle holding
+    an owned game is not repaired: the contract check fails the export.
+    """
+    if not (run_dir / BUNDLES).is_dir():
+        return None, [f'no {BUNDLES}/: bundles is empty']
+    notes = []
+    rows = read_source(run_dir, BUNDLES, set(ids))
+    if models is not None:
+        chosen = set(models['model'])
+        other = sorted(set(rows['model']) - chosen)
+        if other:
+            notes.append(f'left out bundles of models not in {CHOSEN_MODELS}: {", ".join(other)}')
+        rows = rows[rows['model'].isin(chosen)]
+    rows = rows.copy()
+    rows['user_id'] = rows['user_id'].map(ids)
+    rows = rows.astype({'bundle_rank': 'int64', 'position': 'int64', 'budget_widened': 'bool',
+                        **{c: 'float64' for c in ['list_price', 'list_total', 'bundle_price', 'discount',
+                                                  'budget_low', 'budget_high']}})
+    rows['bundle_reason'] = rows['bundle_reason'].astype(object).where(rows['bundle_reason'].notna(), None)
+    rows['because_item_id'] = rows['because_item_id'].astype(object)
+    names = game_names(frames)
+    notes += clean_because(rows, names, frames['player_library'], 'bundles: ')
+    rows['reason_text'] = reason_texts(rows, names, main_genres(frames['player_genres']))
+    players = len(ids)
+    for model in sorted(set(rows['model'])):
+        covered = rows.loc[rows['model'] == model, 'user_id'].nunique()
+        if covered < players:
+            notes.append(f'bundles: {model} has bundles for {covered} of {players} demo players')
+    return rows.sort_values(['user_id', 'model', 'bundle_rank', 'position'], ignore_index=True), notes
 
 
 def metrics_table(run_dir: Path, run_id: str, models: pd.DataFrame | None = None) -> tuple[pd.DataFrame, list]:
@@ -398,12 +448,13 @@ def export_run(run_dir, out_dir=DEFAULT_OUT, players_per_tier: int | None = DEFA
     frames['games'] = games_table(run_dir)
     frames['models'] = read_chosen_models(run_dir, settings['run_id'])
     frames['recommendations'], notes = recommendations_table(run_dir, ids, frames['models'], frames)
+    frames['bundles'], bundle_notes = bundles_table(run_dir, ids, frames['models'], frames)
+    notes += bundle_notes
     frames['metrics'], metric_notes = metrics_table(run_dir, settings['run_id'], frames['models'])
     notes += metric_notes
     frames['run_settings'] = run_settings_table(settings, players_per_tier, exported_at)
     if frames['metrics'].empty:
         notes.append(f'no harness results in {EVALUATION}/: metrics is empty')
-    notes.append('bundles is empty until the bundle builder produces it')
 
     tables = {name: to_arrow(name, frames.get(name)) for name in TABLES}
     problems = [p for found in validate_tables(tables).values() for p in found]
@@ -431,8 +482,9 @@ EPILOG = f"""\
 steps:
   1. Copy the finished run folder (e.g. data/raw/cleaned_data/<run_id>/) to this
      machine. It needs reports/, games/ and features/ (cleaning steps 1-3);
-     models/ (chosen_models.json, recommendations/) and evaluation/ are
-     optional and fill the models, recommendations and metrics tables.
+     models/ (chosen_models.json, recommendations/, bundles/) and evaluation/
+     are optional and fill the models, recommendations, bundles and metrics
+     tables.
   2. From the repository root:
        python -m app.export <run_folder> --out {DEFAULT_OUT.as_posix()}
   3. Start the app on the export:

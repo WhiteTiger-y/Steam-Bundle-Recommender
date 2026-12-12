@@ -14,7 +14,7 @@ import pytest
 from app import contract, export, settings
 
 SALT = 'test-salt'
-SETTINGS = {'mode': 'sample', 'user_tier_edges': [3, 6], 'eval_group_edges': [3, 5], 'popularity_band_edges': [2, 4],
+SETTINGS = {'mode': 'sample', 'user_tier_edges': [3, 6], 'eval_group_edges': [3, 5], 'popularity_band_edges': [1, 2],
             'min_split_played_games': 3, 'genre_score_clip': [-1.0, 1.5], 'split_seed': 42}
 RUN_ID = '20261206T101500Z_ab12cd34'
 GROUPS = ('1-2', '3-4', '5+')  # eval_group_labels(3, 3, 5)
@@ -51,6 +51,19 @@ ALS_LISTS = {
     'mid_gamer': [('60', 'similar_players', '30'), ('70', 'hidden_gem', '30')],
     '76561198000000001': [('50', 'similar_players', '60')],
 }
+# Track A's bundles (models/bundles, one row per game): (player, model, bundle_rank, budget, widened, bundle_reason,
+# [(game, reason_type, because)]). Popular games 30 and 40 can anchor (popularity band edges [1, 2]).
+BUNDLES = [
+    ('cold_kid', POP, 1, (0.0, 40.0, 'all_players'), False, None,
+     [('40', 'popular', None), ('20', 'popular', None), ('50', 'popular', None)]),
+    ('empty_owner', POP, 1, (0.0, 40.0, 'all_players'), False, 'Players who play Neon Circuit are 2.0x as likely '
+     'to also play Iron Harbor (20% of them do).',
+     [('30', 'popular', None), ('10', 'popular', None), ('20', 'popular', None), ('50', 'popular', None)]),
+    ('idle_buyer', GEM, 1, (30.0, 40.0, 'own_library'), True, None,                      # widened: below the band
+     [('30', 'similar_players', '10'), ('50', 'hidden_gem', '80'), ('60', 'hidden_gem', None)]),   # 80: nulled
+    ('empty_owner', TUNING, 1, (0.0, 40.0, 'all_players'), False, None,                 # not a chosen model
+     [('40', 'similar_players', None), ('10', 'hidden_gem', None), ('20', 'hidden_gem', None)]),
+]
 GEM_LISTS = {
     'mid_gamer': [('70', 'hidden_gem', '30'), ('60', 'similar_players', None)],      # no pointer: generic text
     '76561198000000001': [('50', 'hidden_gem', '80')],                              # 80 is not owned: nulled
@@ -132,6 +145,26 @@ def make_recommendations(run):
     return recs
 
 
+def bundle_rows(bundles=BUNDLES):
+    rows = []
+    for user, model, rank, (low, high, source), widened, reason, games in bundles:
+        total = round(sum(GAMES[item][2] for item, _, _ in games), 2)
+        for position, (item, reason_type, because) in enumerate(games, start=1):
+            rows.append({'user_id': user, 'model': model, 'bundle_rank': rank, 'position': position, 'item_id': item,
+                         'list_price': GAMES[item][2], 'reason_type': reason_type, 'because_item_id': because,
+                         'list_total': total, 'bundle_price': round(total * 0.75, 2), 'discount': 0.25,
+                         'budget_low': low, 'budget_high': high, 'budget_source': source, 'budget_widened': widened,
+                         'anchor_item_id': games[0][0], 'bundle_reason': reason})
+    return pd.DataFrame(rows).astype({'bundle_reason': 'string'})
+
+
+def make_bundles(run, bundles=BUNDLES):
+    """models/bundles as 07_bundles + 08_bundle_rules write it: raw user IDs, anchor_item_id, one Parquet file."""
+    folder = run / 'models/bundles'
+    folder.mkdir(parents=True, exist_ok=True)
+    bundle_rows(bundles).to_parquet(folder / 'part-0.parquet', index=False)
+
+
 def make_run(base, evaluation=True, models=True):
     run = base / RUN_ID
     hidden = hidden_pairs()
@@ -175,7 +208,8 @@ def make_run(base, evaluation=True, models=True):
     players = train[train['play_status'] == 'played'].groupby('item_id').size()
     popularity = groups[['game_group_id', 'list_price', 'can_bundle']].rename(columns={'game_group_id': 'item_id'})
     popularity['train_players'] = popularity['item_id'].map(players).fillna(0).astype('int64')
-    popularity['popularity_band'] = contract.popularity_bands(popularity['train_players'], 2, 4)
+    popularity['popularity_band'] = contract.popularity_bands(popularity['train_players'],
+                                                              *SETTINGS['popularity_band_edges'])
     popularity['can_anchor'] = ((popularity['popularity_band'] == 'popular') & popularity['can_bundle']
                                 & (popularity['list_price'].fillna(0) > 0))
     write_spark_folder(run / 'features/game_popularity', popularity)
@@ -185,6 +219,7 @@ def make_run(base, evaluation=True, models=True):
         {'run_id': RUN_ID, 'step': '03_user_cleaning', 'mode': 'sample', 'parameters': SETTINGS}), encoding='utf-8')
     if models:
         make_recommendations(run)
+        make_bundles(run)
     if evaluation:
         (run / 'evaluation').mkdir()
         write_result(run / 'evaluation/global_popularity__validation.json', reportable=True)
@@ -239,7 +274,7 @@ def test_export_passes_the_contract(run, tmp_path):
     assert contract.validate_folder(out) == {name: [] for name in [*contract.TABLES, 'cross-table']}
     assert summary['rows']['player_profile'] == len(LIBRARIES)
     assert summary['rows']['player_library'] == sum(map(len, LIBRARIES.values()))
-    assert summary['rows']['bundles'] == 0
+    assert summary['rows']['bundles'] == 3 + 4 + 3                         # the tuning model's bundle is left out
     assert summary['rows']['models'] == len(CHOSEN) and summary['rows']['recommendations'] > 0
     assert summary['rows']['games'] == len(GAMES)
 
@@ -359,6 +394,52 @@ def test_reason_text_follows_the_templates(run, tmp_path):
     assert row(anon('cold_kid'), GENRE, '60') == [None, 'A top game in Action, your most-played genre']
 
 
+def test_bundles_are_anonymized_with_reason_text(run, tmp_path):
+    out = tmp_path / 'export'
+    summary = run_export(run, out, players_per_tier=None)
+    bundles = read(out, 'bundles')
+    assert 'anchor_item_id' not in bundles.columns                         # the game at position 1 is the anchor
+    assert set(bundles['model']) == {POP, GEM}
+    assert any(f'left out bundles of models not in models/chosen_models.json: {TUNING}' in n for n in summary['notes'])
+    assert set(bundles['user_id']) == {anon('cold_kid'), anon('empty_owner'), anon('idle_buyer')}
+    gem = bundles[bundles['model'] == GEM].set_index('item_id')
+    assert gem['position'].tolist() == [1, 2, 3] and gem['budget_widened'].all()
+    assert gem.loc['30', ['because_item_id', 'reason_text']].tolist() == ['10', 'Because you played Iron Harbor']
+    assert pd.isna(gem.loc['50', 'because_item_id'])                      # 80 is not owned: nulled
+    assert gem.loc['50', 'reason_text'] == 'A lesser-known game players like you enjoy'
+    assert any('bundles: set 1 because_item_id values to null' in note for note in summary['notes'])
+    assert gem['bundle_price'].iat[0] == round((19.99 + 0.99) * 0.75, 2) and gem['discount'].iat[0] == 0.25
+    assert gem['budget_source'].iat[0] == 'own_library' and gem['bundle_reason'].isna().all()
+    pop = bundles[(bundles['model'] == POP) & (bundles['user_id'] == anon('empty_owner'))]
+    assert pop['bundle_reason'].str.startswith('Players who play Neon Circuit').all() and len(pop) == 4
+    assert set(pop['reason_text']) == {'One of the most-played games among players in our data'}
+    assert any(note == f'bundles: {GEM} has bundles for 1 of 6 demo players' for note in summary['notes'])
+
+
+def test_without_chosen_models_every_bundle_model_is_kept(run, tmp_path):
+    (run / 'models/chosen_models.json').unlink()
+    run_export(run, tmp_path / 'export', players_per_tier=None)
+    assert set(read(tmp_path / 'export', 'bundles')['model']) == {POP, GEM, TUNING}
+
+
+def test_a_run_without_bundles_gets_an_empty_table(run, tmp_path):
+    import shutil
+    shutil.rmtree(run / 'models/bundles')
+    summary = run_export(run, tmp_path / 'export', players_per_tier=None)
+    assert summary['rows']['bundles'] == 0 and summary['rows']['recommendations'] > 0
+    assert any('no models/bundles/: bundles is empty' in note for note in summary['notes'])
+
+
+def test_an_owned_game_in_a_bundle_fails_the_export(run, tmp_path):
+    owned = [(user, model, rank, budget, widened, reason,
+              [('10', kind, because) if item == '20' and user == 'cold_kid' else (item, kind, because)
+               for item, kind, because in games])
+             for user, model, rank, budget, widened, reason, games in BUNDLES]   # cold_kid owns 10
+    make_bundles(run, owned)
+    with pytest.raises(ValueError, match='nothing was written(.|\n)*bundles: 1 recommended games the player already'):
+        run_export(run, tmp_path / 'export', players_per_tier=None)
+
+
 def test_genre_match_without_a_main_genre_gets_the_general_sentence():
     recs = pd.DataFrame({'user_id': ['a'], 'reason_type': ['genre_match'], 'because_item_id': [None]})
     assert export.reason_texts(recs, pd.Series(dtype=object), pd.Series(dtype=object)) == [
@@ -367,9 +448,12 @@ def test_genre_match_without_a_main_genre_gets_the_general_sentence():
 
 @pytest.fixture
 def spark_or_skip(request):
-    """conftest's Spark session; skips (instead of erroring) on machines without Java 17."""
+    """conftest's Spark session; skips (instead of erroring) on machines without Java 17, and in an app-only
+    environment run with --noconftest (no spark fixture)."""
     try:
         return request.getfixturevalue('spark')
+    except pytest.FixtureLookupError:
+        pytest.skip('no spark fixture (run without tests/conftest.py)')
     except RuntimeError as error:
         pytest.skip(f'Spark cannot start here: {error}')
 
@@ -444,7 +528,7 @@ def test_run_settings_record_the_run(run, tmp_path):
     settings_row = contract.run_settings(read(out, 'run_settings'))
     assert settings_row == contract.RunSettings(
         run_id=RUN_ID, mode='sample', tier_edges=(3, 6), min_split_played_games=3, eval_group_edges=(3, 5),
-        popularity_band_edges=(2, 4), demo_players_per_tier=1, exported_at='2026-12-06T12:00:00Z')
+        popularity_band_edges=(1, 2), demo_players_per_tier=1, exported_at='2026-12-06T12:00:00Z')
     assert settings_row.eval_groups == GROUPS
 
 
@@ -453,7 +537,7 @@ def test_demo_sample_limits_every_player_table(run, tmp_path):
     run_export(run, out, players_per_tier=1)
     profile = read(out, 'player_profile')
     assert profile['user_tier'].value_counts().to_dict() == {t: 1 for t in contract.USER_TIERS}
-    for name in ['player_library', 'player_genres', 'recommendations']:
+    for name in ['player_library', 'player_genres', 'recommendations', 'bundles']:
         assert set(read(out, name)['user_id']) <= set(profile['user_id'])
     assert contract.run_settings(read(out, 'run_settings')).demo_players_per_tier == 1
 
