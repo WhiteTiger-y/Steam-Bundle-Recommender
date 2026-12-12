@@ -20,6 +20,9 @@ lists to `evaluation/harness.py`, the same way the popularity baselines do.
 | `reasons.py` | reason labels and the "because you played" game for each pick |
 | `recommend_steam_id.py` | live demo: fetch one public Steam library, fold it into the saved ALS, print top picks and a 1 popular + 2 lesser-known bundle idea (`python models/recommend_steam_id.py <steam id or profile name>`, needs `STEAM_API_KEY`) |
 | `03_gem_boost.py` / `.ipynb` | gem boost: ALS scores x `1 + strength x k / (players + k)`, a lift that fades as a game gets players; strengths scored by the harness, trade-off chart, optional boosted bundle candidates |
+| `09_player_segments.py` / `.ipynb` | proposal objective 3: k-means player segments (library size, hours, backlog share, playtime concentration, genre shares; training data only), k by silhouette, stability by ARI; writes `<run>/models/segments/` |
+| `10_beyond_accuracy.py` / `.ipynb` | proposal objectives 5-7: list diversity (ILD), exposure (bands, catalog, Gini, developers), engagement proxy, bundle genre mix and co-play reasons, revenue scenario; reads saved lists only; writes `<run>/models/beyond_accuracy/` |
+| `insights.py` | helpers for 09 and 10 |
 
 Run `01_als` after `evaluation/01_popularity_baselines` (it reads the baselines'
 saved results for the comparison), then `02_als_cold_start` (it reuses the best
