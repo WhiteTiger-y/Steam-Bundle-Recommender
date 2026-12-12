@@ -58,7 +58,7 @@ Open **About → Data check** to confirm the folder and run ID. Game covers load
 | Library | Choose a player by tier or ID. Review playtime, unplayed games, and genre preferences. |
 | Store → Bundle Recommendations | Compare bundle prices, estimated budgets, and co-play explanations. The historical price slider filters existing bundles. For a 2026 live account, the sidebar rebuilds bundles from the session library. |
 | Store → Recommended Games | Switch models and compare the top 20 games. Discovery picks are games outside the most-played group. |
-| Comparison | Compare hit rate, catalog coverage, and discovery. Expand the detailed results to filter by player group or evaluation split. |
+| Comparison | Switch between the historical experiment, 2026 model results and the [2026 bundle benchmark](bundle_benchmark_2026.md). Compare default bundles with a $15–$25 price limit. |
 | About | Check the data source, historical pricing assumptions, and table validation results. |
 
 ## Optional Steam account lookup

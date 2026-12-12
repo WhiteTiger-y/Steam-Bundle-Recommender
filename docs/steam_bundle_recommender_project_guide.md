@@ -242,7 +242,7 @@ The [Streamlit entry point](../app/Home.py) combines two data sources. The histo
 | Store → Featured | Preview the default bundle, individual picks and discovery selections. |
 | Store → Recommended Games | Compare the available individual rankings and read game-level reasons. |
 | Store → Bundle Recommendations | Switch ranking models, browse styles and set optional preferences in the live sidebar. |
-| Comparison | Inspect the frozen 2016 evaluation. Loading a 2026 player leaves these metrics unchanged. |
+| Comparison | Switch between the 2016 experiment and the 2026 model and [bundle benchmarks](bundle_benchmark_2026.md). Live requests leave these metrics unchanged. |
 | About | Check the export, run identity and table validation. |
 
 ### What happens after a player pastes a Steam link
@@ -323,6 +323,6 @@ A separate seeded replay of 50 active libraries produced nine bundles per player
 | Product classification uses rules | Some editions or non-game products may be misclassified. Review uncertain AppIDs and update the shared reference tables. |
 | Bundle search is bounded | A narrow budget can yield fewer results even when other combinations might exist. Measure completion rates across budgets and compare alternative search methods. |
 | Catalog prices and factors are snapshots | A live request refreshes the player's library only. Refresh the catalog and retrain to reflect newer releases and interactions. |
-| Offline evaluation measures game recovery | Evaluate bundles separately with player ratings, choice tasks and price-sensitivity studies before making claims about purchase intent. |
+| Offline evaluation measures game recovery | Complement the offline bundle benchmark with player ratings, choice tasks and price-sensitivity studies before making claims about purchase intent. |
 
 For the presentation, use the 2016 results to explain controlled model comparison. Then load a public account to demonstrate the 2026 extension, show how the Blend weight changes with recognized history, and apply one exclusion and one price limit. This makes the relationship between the learned ranking and the player's explicit choices visible.

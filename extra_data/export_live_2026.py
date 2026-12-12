@@ -26,12 +26,11 @@ def genre_baselines(games, ratings, config):
                          'population_like_rate': frame.rating / frame['count']}).reset_index()
 
 
-def export(folder, out):
-    if out.exists():
-        raise FileExistsError(f'Choose a fresh destination: {out}')
-    source = folder / 'serving'
-    snapshot = json.loads((folder / 'snapshot.json').read_text())
-    chosen = json.loads((folder / 'results.json').read_text())['validation']
+DISCOUNT = 0.2503
+
+
+def candidate_tables(source, chosen):
+    """Apply identical eligibility rules to either fit using only its own player counts."""
     config = {key: value for key, value in load_config(ROOT).items() if key in CONFIG_KEYS}
     config.update(popularity_band_edges=BANDS)
     config['non_taste_genres'] = [*config['non_taste_genres'], 'Free To Play']
@@ -42,12 +41,22 @@ def export(folder, out):
     games['is_free'] = games.list_price.eq(0).astype('boolean').where(games.can_price)
     games['can_bundle'] = games.can_recommend & games.can_price
     games['can_anchor'] = games.can_bundle & (games.list_price > 0) & games.popularity_band.eq('popular')
+    return config, games
+
+
+def export(folder, out):
+    if out.exists():
+        raise FileExistsError(f'Choose a fresh destination: {out}')
+    source = folder / 'serving'
+    snapshot = json.loads((folder / 'snapshot.json').read_text())
+    chosen = json.loads((folder / 'results.json').read_text())['validation']
+    config, games = candidate_tables(source, chosen)
     owned = pd.read_parquet(folder / 'interactions.parquet')
     default = budget_bands(['-'], owned.merge(games[['item_id', 'list_price']], on='item_id')).iloc[0]
     ratings = pd.read_parquet(source / 'ratings.parquet')
     settings = dict(snapshot, dataset='2026', als=json.loads((source / 'params.json').read_text()),
                     config=config, minimum=chosen['minimum'], gem_strength=chosen['strength'], gem_k=BANDS[0],
-                    blend_depth=DEPTH, blend_k_weight=chosen['weight'], discount=0.2503,
+                    blend_depth=DEPTH, blend_k_weight=chosen['weight'], discount=DISCOUNT,
                     discount_source='Simulated using the historical 2016 pipeline discount',
                     default_budget=[float(default.budget_low), float(default.budget_high)],
                     models=dict(popularity='global_popularity', genre='genre_popularity',
