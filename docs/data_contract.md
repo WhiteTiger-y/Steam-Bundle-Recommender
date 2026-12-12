@@ -42,8 +42,9 @@ run folder can run it.
    `data/raw/cleaned_data/`) to your machine. It must hold `reports/`, `games/`
    and `features/` (cleaning steps 1-3). `models/` and `evaluation/` are
    optional: Track B's `models/chosen_models.json` and
-   `models/recommendations/` fill `models` and `recommendations`, and the
-   harness results in `evaluation/` fill `metrics`.
+   `models/recommendations/` fill `models` and `recommendations`, Track A's
+   `models/bundles/` fills `bundles`, and the harness results in
+   `evaluation/` fill `metrics`.
 2. From the repository root:
 
    ```sh
@@ -66,8 +67,8 @@ What the export does:
   `features/user_tiers`, `features/game_interactions_full`,
   `features/preference_signals`, `features/user_genre_scores`,
   `reports/03_user_cleaning.json` (the run's settings), and when present
-  `models/chosen_models.json`, `models/recommendations/` and
-  `evaluation/<model>__<split>.json`. It never reads `heldout_targets` or
+  `models/chosen_models.json`, `models/recommendations/`, `models/bundles/`
+  and `evaluation/<model>__<split>.json`. It never reads `heldout_targets` or
   review text.
 - It keeps up to N random players per tier (by `library_user_tier`) in every
   player table, so the library, profile and genre tables cover the same
@@ -80,13 +81,18 @@ What the export does:
   the player does not own, that has no name, or that belongs to another
   reason is set to null, with a note. A list that recommends an owned game
   fails the export.
+- `bundles` keeps Track A's bundles of the demo players (only models in
+  `models` when there is one), drops the builder's `anchor_item_id` (the game
+  at position 1 is the anchor) and adds `reason_text` from the same templates
+  as `recommendations`, with the same `because_item_id` clean-up. A bundle
+  with an owned game fails the export. `bundles_summary.json` is not read.
 - `metrics` holds the harness results of those models, validation and test.
   Results that the harness marks as not reportable are skipped.
 - A run without `chosen_models.json` gets empty `models` and
   `recommendations`, and `metrics` from every result in `evaluation/`; a run
   without `models/recommendations/` gets empty `recommendations`; a run
-  without `evaluation/` gets empty `metrics`. Each prints a note.
-  `bundles` is empty until the bundle builder exists.
+  without `evaluation/` gets empty `metrics`; a run without `models/bundles/`
+  gets empty `bundles`. Each prints a note.
 - It validates all tables in memory and writes nothing if one fails.
   It refuses an output folder that holds anything other than app tables.
 
@@ -247,24 +253,47 @@ Rules: a game appears at most once per list. Every game is in `games` with
 `can_recommend`. No player is recommended a game they own. `because_item_id`
 is in `games` and in the player's `player_library`.
 
-### `bundles`: bundles per (player, model)
+### `bundles`: one row per bundle game
 
-Source: the bundle builder. Key: (`user_id`, `model`, `bundle_rank`).
+Source: Track A's bundle builder (`models/07_bundles`, `models/08_bundle_rules`),
+`<run>/models/bundles/`, via the export. Key: (`user_id`, `model`,
+`bundle_rank`, `position`).
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
 | `user_id` | string | no | Anonymized player ID |
-| `model` | string | no | Model whose recommendations fill the bundle |
+| `model` | string | no | Model whose candidates fill the bundle, as in `models` |
 | `bundle_rank` | int64 | no | 1 is best; 1..n without gaps per (player, model) |
-| `item_ids` | list<string> | no | 3-5 distinct games |
-| `list_total` | float64 | no | Sum of the games' `list_price` |
-| `bundle_price` | float64 | no | Price of the bundle; at most `list_total` |
-| `budget_low` | float64 | no | Low end of the budget band the bundle was built for |
+| `position` | int64 | no | Place in the bundle, 1..n (3-5) without gaps; 1 is the anchor |
+| `item_id` | string | no | Game group ID |
+| `list_price` | float64 | no | The game's `list_price`, as in `games` |
+| `reason_type` | string | no | `similar_players`, `popular` or `hidden_gem` (meanings as in `recommendations`) |
+| `because_item_id` | string | yes | An owned game the pick resembles; only for `similar_players` and `hidden_gem` |
+| `reason_text` | string | no | One sentence shown in the app (same templates as `recommendations`) |
+| `list_total` | float64 | no | Sum of the bundle's `list_price` |
+| `bundle_price` | float64 | no | `list_total` less the discount, rounded to cents |
+| `discount` | float64 | no | Bundle discount as a fraction, e.g. 0.25 |
+| `budget_low` | float64 | no | Low end of the player's budget band (the player's own band, even when widened) |
 | `budget_high` | float64 | no | High end; at least `budget_low` |
-| `reasons` | list<string> | no | One reason per game, in `item_ids` order |
+| `budget_source` | string | no | `own_library` (from the paid games the player owns) or `all_players` (too few paid games: the band over every player) |
+| `budget_widened` | bool | no | The band was widened to find this bundle |
+| `bundle_reason` | string | yes | One sentence on why the games go together (an FP-Growth co-play rule); null when there is none |
 
-Rules: every game has `can_bundle` (recommendable with a known price) and is
-not owned by the player. `list_total` matches the sum of prices to the cent.
+`list_total` to `bundle_reason` describe the whole bundle and are the same on
+every row of it.
+
+Rules:
+
+- A bundle has 3-5 games; a game appears at most once in a player's bundles
+  of one model.
+- Every game has `can_bundle`, is not owned by the player, and its
+  `list_price` matches `games`. The game at position 1 has `can_anchor`.
+- `list_total` is the sum of the bundle's prices, `bundle_price` is at most
+  `list_total` and equals `list_total x (1 - discount)`; when
+  `budget_widened` is false, `bundle_price` is inside the budget band. These
+  money checks allow a cent of rounding.
+- `because_item_id` follows the `recommendations` rules: in `games` and owned
+  by the player.
 
 ### `metrics`: evaluation results
 
@@ -324,11 +353,11 @@ Rules: each low edge is below its high edge. `eval_group_low` is above
 When the tables are checked together (`validate_folder`):
 
 - every `user_id` is in `player_profile`;
-- every `item_id`, including those inside `item_ids` and every
-  `because_item_id`, is in `games`;
+- every `item_id` and every `because_item_id` is in `games`;
 - every `model` is in `models`, unless `models` is empty;
-- recommended games can be recommended, and bundled games have `can_bundle`
-  and a known price;
+- recommended games can be recommended; bundled games have `can_bundle`, a
+  known price equal to their `list_price`, and the game at position 1 has
+  `can_anchor`;
 - no recommended or bundled game is in the player's `player_library`, and
   every `because_item_id` is;
 - `player_library` counts match `player_profile` for every player it covers;
@@ -341,9 +370,11 @@ When the tables are checked together (`validate_folder`):
 from a fixed seed: 200 made-up players and 300 made-up games, with the five
 models and labels of `chosen_models.json` (the blend is the default) and
 metrics for validation and test. As with the real models, players without a
-liked game have no ALS lists. Bundles come from the ALS + gem boost lists, as the
-bundle step's input (`models/als_gem/bundle_candidates`) does, so those players have
-no bundles either. Its `run_settings` has
+liked game have no ALS lists. Bundles follow Track A's rules in short (a popular
+anchor plus lesser-known games, the budget from the player's paid games, a 25%
+discount, widening when nothing fits): ALS + gem boost bundles for players with
+an ALS list, `global_popularity` bundles for every player who can get one, and
+a made-up co-play sentence on about 40% of them. Its `run_settings` has
 mode `mock` and popularity band edges 5 and 25 (scaled to 200 players). The files are committed so
 the app runs right after a clone. A test fails if they no longer match the
 generator; rerun the script after changing it.

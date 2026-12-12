@@ -1,6 +1,8 @@
-"""Bundles logic (app/bundles.py) on small frames and the mock data, and the Bundles page in Streamlit's AppTest."""
+"""Bundles logic (app/bundles.py) on small frames and the mock data, and the Bundles page in Streamlit's AppTest.
+
+The bundles table has one row per bundle game (Track A's format, docs/data_contract.md).
+"""
 import json
-import math
 
 import pandas as pd
 import pyarrow as pa
@@ -8,14 +10,19 @@ import pyarrow.parquet as pq
 import pytest
 
 from app import contract, settings
-from app.bundles import (GEM_BANDS, TABLE_COLUMNS, BundleSummary, budget_range, budget_text, bundle_choices,
-                         bundle_heading, bundle_table, bundles_to_show, fallback_message, gem_flags, markdown_safe,
-                         money, player_bundles, summarize)
+from app.bundles import (DISCOUNT_NOTE, FALLBACK_BUNDLE_MODEL, GEM_BANDS, PREFERRED_BUNDLE_MODEL, TABLE_COLUMNS,
+                         budget_range, budget_source_text, budget_text, bundle_choices, bundle_heading, bundle_table,
+                         bundles_to_show, discount_text, fallback_message, gem_flags, markdown_safe, money,
+                         player_bundles, split_bundles, summarize)
 from app.data import PLAYER_KEY
-from app.make_mock_data import ALS_GEM, BLEND, LABELS, write_mock_data
+from app.make_mock_data import ALS_GEM, LABELS, POP, write_mock_data
 
 HOME = str(settings.ROOT / 'app' / 'Home.py')
 BUNDLES_PAGE = 'pages/5_Bundles.py'  # relative to Home.py
+
+
+def test_the_page_defaults_follow_track_a():
+    assert PREFERRED_BUNDLE_MODEL == ALS_GEM and FALLBACK_BUNDLE_MODEL == POP
 
 
 @pytest.fixture(scope='module')
@@ -23,106 +30,132 @@ def tables():
     return {name: contract.read_table(settings.MOCK_DATA_DIR, name) for name in contract.TABLES}
 
 
-def player_of_tier(tables, tier, with_bundles=True):
-    has = set(tables['bundles']['user_id'])
-    profile = tables['player_profile']
-    for user_id in profile.loc[profile['user_tier'] == tier, 'user_id']:
-        if (user_id in has) == with_bundles:
-            return user_id
-    raise LookupError(f'no {tier} player {"with" if with_bundles else "without"} bundles in the mock data')
+def players_with(tables, gem, pop, als_list=None, tier=None):
+    """Mock players with (True) or without (False) gem / popularity bundles and an ALS + gem list."""
+    bundles, recs, profile = tables['bundles'], tables['recommendations'], tables['player_profile']
+    has = {model: set(bundles.loc[bundles['model'] == model, 'user_id']) for model in [ALS_GEM, POP]}
+    listed = set(recs.loc[recs['model'] == ALS_GEM, 'user_id'])
+    found = [u for u, t in zip(profile['user_id'], profile['user_tier'])
+             if (u in has[ALS_GEM]) == gem and (u in has[POP]) == pop
+             and (als_list is None or (u in listed) == als_list) and (tier is None or t == tier)]
+    if not found:
+        raise LookupError('no such player in the mock data')
+    return found
+
+
+# --- small frames ------------------------------------------------------------------
+
+PRICES = {'1': 9.99, '2': 4.99, '3': 5.0, '4': 0.0, '5': 19.99, '6': 2.99, '9': 7.5}
+
+
+def make_bundles(specs):
+    """specs: dicts with user, model, rank, items and optional low, high, source, widened, reason, discount."""
+    rows = []
+    for spec in specs:
+        total = round(sum(PRICES[i] for i in spec['items']), 2)
+        discount = spec.get('discount', 0.25)
+        for position, item in enumerate(spec['items'], start=1):
+            rows.append({'user_id': spec['user'], 'model': spec['model'], 'bundle_rank': spec['rank'],
+                         'position': position, 'item_id': item, 'list_price': PRICES[item],
+                         'reason_type': 'similar_players' if position == 1 else 'hidden_gem', 'because_item_id': None,
+                         'reason_text': f'Reason {item}', 'list_total': total,
+                         'bundle_price': spec.get('price', round(total * (1 - discount), 2)), 'discount': discount,
+                         'budget_low': spec.get('low', 0.0), 'budget_high': spec.get('high', 40.0),
+                         'budget_source': spec.get('source', 'own_library'),
+                         'budget_widened': spec.get('widened', False), 'bundle_reason': spec.get('reason')})
+    return pd.DataFrame(rows)
+
+
+MODELS = pd.DataFrame({'model': [POP, 'als', ALS_GEM, 'blend'], 'label': ['Popular', 'ALS', 'ALS + gem', 'Blend'],
+                       'is_default': [False, False, False, True], 'position': [1, 2, 3, 4]})
+BUNDLES = make_bundles([
+    {'user': 'u1', 'model': ALS_GEM, 'rank': 2, 'items': ['5', '6', '9']},
+    {'user': 'u1', 'model': ALS_GEM, 'rank': 1, 'items': ['1', '2', '3', '4']},
+    {'user': 'u1', 'model': POP, 'rank': 1, 'items': ['1', '2', '4']},
+    {'user': 'u1', 'model': 'als', 'rank': 1, 'items': ['1', '2', '6']},
+    {'user': 'u2', 'model': POP, 'rank': 1, 'items': ['1', '2', '4']},
+    {'user': 'u2', 'model': 'als', 'rank': 1, 'items': ['5', '2', '4']},
+])
 
 
 # --- the model picker ------------------------------------------------------------
 
-MODELS = pd.DataFrame({'model': ['pop', 'als', 'blend'], 'label': ['Popular', 'ALS', 'Blend'],
-                       'is_default': [False, False, True], 'position': [1, 2, 3]})
-
-
-def make_bundles(rows):
-    """rows: (user_id, model, bundle_rank, item_ids, list_total, bundle_price, budget_low, budget_high)."""
-    frame = pd.DataFrame(rows, columns=['user_id', 'model', 'bundle_rank', 'item_ids', 'list_total',
-                                        'bundle_price', 'budget_low', 'budget_high'])
-    frame['reasons'] = frame['item_ids'].map(lambda ids: [f'Reason {i}' for i in ids])
-    return frame
-
-
-BUNDLES = make_bundles([
-    ('u1', 'als', 2, ['4', '5', '6'], 30.0, 27.0, 20.0, 40.0),
-    ('u1', 'als', 1, ['1', '2', '3'], 20.0, 15.0, 0.0, 20.0),
-    ('u1', 'pop', 1, ['1', '2', '4'], 20.0, 18.0, 0.0, 20.0),
-    ('u2', 'pop', 1, ['1', '2', '4'], 20.0, 18.0, 0.0, 20.0),
-])
-
-
-def test_choices_list_only_models_with_bundles():
+def test_choices_list_models_with_bundles_and_prefer_the_gem_model():
     choices = bundle_choices(MODELS, BUNDLES)
-    assert choices.names == ['pop', 'als']
-    assert choices.labels == {'pop': 'Popular', 'als': 'ALS'}
-    assert choices.default == 'pop'  # the models default (blend) has no bundles: first one that has
+    assert choices.names == [POP, 'als', ALS_GEM]
+    assert choices.labels == {POP: 'Popular', 'als': 'ALS', ALS_GEM: 'ALS + gem'}
+    assert choices.default == ALS_GEM and choices.index_of_default() == 2
 
 
-def test_choices_keep_the_default_when_it_has_bundles():
-    with_blend = pd.concat([BUNDLES, BUNDLES.iloc[[0]].assign(model='blend')], ignore_index=True)
-    choices = bundle_choices(MODELS, with_blend)
-    assert choices.names == ['pop', 'als', 'blend'] and choices.default == 'blend'
-    assert choices.index_of_default() == 2
+def test_choices_without_the_gem_model_use_the_models_default_or_the_first():
+    no_gem = BUNDLES[BUNDLES['model'] != ALS_GEM]
+    assert bundle_choices(MODELS, no_gem).default == POP                   # the default (blend) has none
+    with_blend = pd.concat([no_gem, no_gem.iloc[:3].assign(model='blend')], ignore_index=True)
+    assert bundle_choices(MODELS, with_blend).default == 'blend'
 
 
 def test_choices_without_models_or_bundles():
-    unknown = BUNDLES.assign(model=BUNDLES['model'].map({'als': 'zeta', 'pop': 'alpha'}))
-    choices = bundle_choices(MODELS.iloc[0:0], unknown)
-    assert choices.names == ['alpha', 'zeta'] and choices.labels == {'alpha': 'alpha', 'zeta': 'zeta'}
-    assert choices.default == 'alpha'
+    choices = bundle_choices(MODELS.iloc[0:0], BUNDLES)
+    assert choices.names == sorted({POP, 'als', ALS_GEM}) and choices.labels['als'] == 'als'
+    assert choices.default == ALS_GEM
     assert bundle_choices(MODELS, BUNDLES.iloc[0:0]) is None
 
 
-def test_mock_choices_have_only_the_gem_model(tables):
+def test_mock_choices(tables):
     choices = bundle_choices(tables['models'], tables['bundles'])
-    assert choices.names == [ALS_GEM] and choices.default == ALS_GEM
-    assert choices.labels[ALS_GEM] == LABELS[ALS_GEM]
+    assert choices.names == [POP, ALS_GEM] and choices.default == ALS_GEM
+    assert choices.labels == {POP: LABELS[POP], ALS_GEM: LABELS[ALS_GEM]}
 
 
 # --- a player's bundles and the fallback -----------------------------------------
 
-def test_player_bundles_in_rank_order():
-    assert player_bundles(BUNDLES, 'u1', 'als')['bundle_rank'].tolist() == [1, 2]
-    assert player_bundles(BUNDLES, 'u2', 'als').empty
+def test_player_bundles_in_rank_and_position_order():
+    rows = player_bundles(BUNDLES, 'u1', ALS_GEM)
+    assert rows['bundle_rank'].tolist() == [1, 1, 1, 1, 2, 2, 2]
+    assert [b['item_id'].tolist() for b in split_bundles(rows)] == [['1', '2', '3', '4'], ['5', '6', '9']]
+    assert player_bundles(BUNDLES, 'u2', ALS_GEM).empty
 
 
 def test_bundles_to_show_the_chosen_model():
     choices = bundle_choices(MODELS, BUNDLES)
-    shown = bundles_to_show(BUNDLES, 'u1', 'als', choices)
-    assert (shown.model, shown.fell_back, len(shown.rows)) == ('als', False, 2)
+    shown = bundles_to_show(BUNDLES, 'u1', ALS_GEM, choices)
+    assert (shown.model, shown.fell_back, len(shown.bundles)) == (ALS_GEM, False, 2)
 
 
-def test_bundles_to_show_falls_back_to_a_model_with_bundles():
+def test_bundles_to_show_falls_back_to_popularity_first():
     choices = bundle_choices(MODELS, BUNDLES)
-    shown = bundles_to_show(BUNDLES, 'u2', 'als', choices)
-    assert (shown.model, shown.fell_back, len(shown.rows)) == ('pop', True, 1)
-    assert fallback_message(choices, 'als', 'pop') == ('**ALS** has no bundles for this player. '
-                                                       'Showing bundles from **Popular** instead.')
+    shown = bundles_to_show(BUNDLES, 'u2', ALS_GEM, choices)               # 'als' has bundles too
+    assert (shown.model, shown.fell_back, len(shown.bundles)) == (POP, True, 1)
+    only_als = BUNDLES[~((BUNDLES['user_id'] == 'u2') & (BUNDLES['model'] == POP))]
+    assert bundles_to_show(only_als, 'u2', ALS_GEM, choices).model == 'als'
 
 
 def test_bundles_to_show_for_a_player_without_bundles():
+    shown = bundles_to_show(BUNDLES, 'u3', ALS_GEM, bundle_choices(MODELS, BUNDLES))
+    assert shown.rows.empty and shown.bundles == [] and not shown.fell_back and shown.model == ALS_GEM
+
+
+def test_fallback_messages():
     choices = bundle_choices(MODELS, BUNDLES)
-    shown = bundles_to_show(BUNDLES, 'u3', 'als', choices)
-    assert shown.rows.empty and not shown.fell_back and shown.model == 'als'
+    assert fallback_message(choices, ALS_GEM, POP, has_list=False) == (
+        '**ALS + gem** needs at least one game the player liked in training, so these bundles come from '
+        '**Popular**.')
+    assert fallback_message(choices, ALS_GEM, POP, has_list=True) == (
+        '**ALS + gem** has no bundles for this player, so these come from **Popular**.')
 
 
 # --- one bundle: games table and summary -----------------------------------------
 
 GAMES = pd.DataFrame({
-    'item_id': ['1', '2', '3', '4'],
-    'name': ['Big Hit', 'Small Gem', None, 'Free Mid'],
-    'genres_clean': [['Action'], ['RPG', 'Indie'], [], ['Casual']],
-    'list_price': [9.99, 4.99, 5.0, 0.0],
-    'can_price': [True, True, False, True],
-    'popularity_band': ['popular', 'niche', 'popular', 'mid'],
+    'item_id': ['1', '2', '3', '4', '5', '6'],
+    'name': ['Big Hit', 'Small Gem', None, 'Free Mid', 'Star', 'Tiny'],
+    'genres_clean': [['Action'], ['RPG', 'Indie'], [], ['Casual'], ['Racing'], ['Puzzle']],
+    'popularity_band': ['popular', 'niche', 'popular', 'mid', 'popular', 'mid'],
 })
 
 
-def bundle(item_ids, list_total=20.0, bundle_price=15.0, low=0.0, high=20.0):
-    return make_bundles([('u1', 'als', 1, item_ids, list_total, bundle_price, low, high)]).iloc[0]
+def one(items, **spec):
+    return make_bundles([{'user': 'u1', 'model': ALS_GEM, 'rank': 1, 'items': items, **spec}])
 
 
 def test_gem_flags_use_the_lesser_known_bands():
@@ -130,66 +163,77 @@ def test_gem_flags_use_the_lesser_known_bands():
     assert gem_flags(['1', '2', '4', '9'], GAMES) == [False, True, True, False]
 
 
-def test_bundle_table_keeps_order_and_numeric_prices():
-    table = bundle_table(bundle(['2', '1', '3', '4', '9']), GAMES)
+def test_bundle_table_marks_the_anchor_and_keeps_numeric_prices():
+    table = bundle_table(one(['1', '2', '3', '4', '9']).iloc[::-1], GAMES)  # rows out of order: position decides
     assert list(table.columns) == TABLE_COLUMNS
     assert table.drop(columns='Price').to_dict('list') == {
-        'Game': ['Small Gem', 'Big Hit', 'Unknown game (3)', 'Free Mid', 'Unknown game (9)'],
-        'Hidden gem': [True, False, False, True, False],
-        'Genres': ['RPG, Indie', 'Action', '–', 'Casual', '–'],
-        'Why': ['Reason 2', 'Reason 1', 'Reason 3', 'Reason 4', 'Reason 9'],
+        'Game': ['Big Hit', 'Small Gem', 'Unknown game (3)', 'Free Mid', 'Unknown game (9)'],
+        'Anchor': [True, False, False, False, False],
+        'Hidden gem': [False, True, False, True, False],
+        'Genres': ['Action', 'RPG, Indie', '–', 'Casual', '–'],
+        'Why': ['Reason 1', 'Reason 2', 'Reason 3', 'Reason 4', 'Reason 9'],
     }
-    assert table['Price'].dtype == float  # numeric so it sorts; free is 0, unknown NaN
-    assert table['Price'].tolist()[:2] == [4.99, 9.99] and table['Price'].iloc[3] == 0.0
-    assert math.isnan(table['Price'].iloc[2]) and math.isnan(table['Price'].iloc[4])
+    assert table['Price'].dtype == float and table['Price'].tolist() == [9.99, 4.99, 5.0, 0.0, 7.5]
 
 
 def test_summary_of_a_bundle_inside_the_budget():
-    summary = summarize(bundle(['1', '2', '4'], list_total=14.98, bundle_price=11.98, low=0.0, high=20.0), GAMES)
-    assert summary == BundleSummary(games=3, gems=2, list_total=14.98, bundle_price=11.98, saving=3.0,
-                                    saving_share=pytest.approx(3.0 / 14.98), budget_low=0.0, budget_high=20.0,
-                                    fits=True, over_by=0.0)
-    assert budget_text(summary) == '✅ Fits the budget (up to $20)'
+    summary = summarize(one(['1', '2', '4'], low=10.0, high=20.0), GAMES)
+    assert (summary.games, summary.gems, summary.list_total, summary.bundle_price) == (3, 2, 14.98, 11.23)
+    assert summary.saving == 3.75 and summary.discount == 0.25 and summary.fits and not summary.widened
+    assert summary.over_by == summary.under_by == 0.0 and summary.bundle_reason is None
+    assert budget_text(summary) == '✅ Fits the budget ($10–$20)'
+    assert budget_source_text(summary) == 'Budget estimated from your library'
+    assert discount_text(summary) == '🏷️ 25% bundle discount'
     assert bundle_heading(1, summary) == 'Bundle 1 · 3 games · 💎 2 hidden gems'
 
 
-def test_summary_below_the_range_still_fits_and_over_does_not():
-    cheap = summarize(bundle(['1', '2', '3'], 20.0, 15.0, low=20.0, high=40.0), GAMES)
-    assert cheap.fits and budget_text(cheap) == '✅ Fits the budget ($20–$40)'
-    edge = summarize(bundle(['1', '2', '3'], 45.0, 40.005, low=20.0, high=40.0), GAMES)
-    assert edge.fits  # within a cent of the edge
-    over = summarize(bundle(['1', '2', '3'], 50.0, 45.5, low=20.0, high=40.0), GAMES)
-    assert not over.fits and over.over_by == 5.5
-    assert budget_text(over) == '⚠️ $5.50 over the budget ($20–$40)'
-    assert bundle_heading(2, over) == 'Bundle 2 · 3 games · 💎 1 hidden gem'
+def test_summary_within_a_cent_of_the_band_fits():
+    assert summarize(one(['1', '2', '4'], low=10.0, high=11.22), GAMES).fits
 
 
-def test_summary_with_no_saving_or_a_free_bundle():
-    same = summarize(bundle(['1', '3', '9'], 10.0, 10.0), GAMES)
-    assert same.saving == 0.0 and same.saving_share == 0.0 and same.gems == 0
-    assert bundle_heading(3, same) == 'Bundle 3 · 3 games'
-    free = summarize(bundle(['4', '4', '4'], 0.0, 0.0), GAMES)
-    assert free.saving_share == 0.0 and free.fits
+def test_widened_budgets_say_so():
+    over = summarize(one(['1', '5', '6'], low=10.0, high=20.0, widened=True), GAMES)   # 32.97 -> 24.73
+    assert not over.fits and over.over_by == 4.73
+    assert budget_text(over) == '⚠️ Budget widened to find a bundle: $4.73 over the budget ($10–$20)'
+    under = summarize(one(['1', '2', '4'], low=20.0, high=40.0, widened=True), GAMES)  # 11.23
+    assert under.fits and under.under_by == 8.77
+    assert budget_text(under) == 'ℹ️ Budget widened to find a bundle: $8.77 below the budget ($20–$40)'
+    inside = summarize(one(['1', '2', '4'], low=10.0, high=20.0, widened=True), GAMES)
+    assert budget_text(inside) == '✅ Fits the budget ($10–$20); the budget was widened while building it'
 
 
-def test_markdown_safe_escapes_dollars():
+def test_summary_of_a_typical_player_budget_with_a_reason():
+    summary = summarize(one(['1', '3', '9'], source='all_players', reason='Players who play A also play B.',
+                            discount=0.2), GAMES)
+    assert summary.gems == 0 and summary.bundle_reason == 'Players who play A also play B.'
+    assert budget_source_text(summary) == ('Typical player budget (too few paid games in your library to '
+                                           'estimate one)')
+    assert discount_text(summary) == '🏷️ 20% bundle discount'
+    assert bundle_heading(3, summary) == 'Bundle 3 · 3 games'
+
+
+def test_markdown_safe_escapes_dollars_and_markdown():
     assert markdown_safe('$5.50 over the budget ($20–$40)') == r'\$5.50 over the budget (\$20–\$40)'
+    assert markdown_safe('Players who play *Nier_Automata* [2]') == r'Players who play \*Nier\_Automata\* \[2\]'
 
 
 def test_money_and_budget_range():
     assert [money(v) for v in (20.0, 19.5, 4.99, 1234.5, 0.0)] == ['$20', '$19.50', '$4.99', '$1,234.50', '$0']
-    summary = summarize(bundle(['1', '2', '3'], low=40.0, high=80.0), GAMES)
-    assert budget_range(summary) == '$40–$80'
+    assert budget_range(summarize(one(['1', '2', '3'], low=40.0, high=80.0), GAMES)) == '$40–$80'
+    assert budget_range(summarize(one(['1', '2', '3'], low=0.0, high=80.0), GAMES)) == 'up to $80'
 
 
 def test_every_mock_bundle_adds_up(tables):
     games = tables['games']
-    for _, row in tables['bundles'].iterrows():
-        table = bundle_table(row, games)
+    for bundle in split_bundles(tables['bundles'].assign(
+            bundle_rank=tables['bundles'].groupby(['user_id', 'model', 'bundle_rank']).ngroup())):
+        table = bundle_table(bundle, games)
         assert not table['Game'].str.startswith('Unknown game').any()
-        assert table['Price'].sum() == pytest.approx(row['list_total'], abs=0.011)
-        summary = summarize(row, games)
-        assert summary.fits and summary.saving >= 0 and summary.gems == int(table['Hidden gem'].sum())
+        assert table['Anchor'].tolist() == [True] + [False] * (len(table) - 1)
+        summary = summarize(bundle, games)
+        assert table['Price'].sum() == pytest.approx(summary.list_total, abs=0.011)
+        assert (summary.fits and not summary.under_by) or summary.widened
+        assert summary.gems == int(table['Hidden gem'].sum())
 
 
 # --- the page --------------------------------------------------------------------
@@ -219,86 +263,107 @@ def test_page_for_an_unknown_player():
     assert 'not in the data' in texts(at.warning)
 
 
-def test_page_shows_one_card_per_bundle(tables):
-    user_id = player_of_tier(tables, 'warm')
-    expected = player_bundles(tables['bundles'], user_id, ALS_GEM)
+def test_page_shows_one_card_per_gem_bundle(tables):
+    user_id = players_with(tables, gem=True, pop=True, tier='warm')[0]
+    expected = split_bundles(player_bundles(tables['bundles'], user_id, ALS_GEM))
     at = run_page(user_id)
     assert not at.exception
-    assert not at.selectbox  # one model with bundles: no picker
-    assert f'{len(expected)} bundle' in texts(at.markdown) and LABELS[ALS_GEM] in texts(at.markdown)
+    picker = at.selectbox[0]
+    assert picker.value == ALS_GEM and picker.options == [LABELS[POP], LABELS[ALS_GEM]]
+    assert f'{len(expected)} bundle' in texts(at.markdown) and f'from {LABELS[ALS_GEM]}' in texts(at.markdown)
     assert len(at.dataframe) == len(expected)
     first = at.dataframe[0].value
-    assert list(first.columns) == TABLE_COLUMNS and len(first) == len(expected['item_ids'].iat[0])
-    assert pd.api.types.is_float_dtype(first['Price'])
+    assert list(first.columns) == TABLE_COLUMNS and len(first) == len(expected[0])
+    assert first['Anchor'].tolist()[0] and pd.api.types.is_float_dtype(first['Price'])
     column = json.loads(at.dataframe[0].proto.columns)
     assert column['Price']['type_config'] == {'type': 'number', 'format': '$%.2f'}
     assert column['Hidden gem']['label'] == '💎 Gem' and column['Hidden gem']['type_config']['type'] == 'checkbox'
-    summary = summarize(expected.iloc[0], tables['games'])
+    assert column['Anchor']['label'] == '⭐ Anchor' and column['Anchor']['type_config']['type'] == 'checkbox'
+    summary = summarize(expected[0], tables['games'])
     metrics = {m.label: m.value for m in at.metric[:3]}
     assert metrics == {'List total': money(summary.list_total), 'Bundle price': money(summary.bundle_price),
-                       'You save': f'{money(summary.saving)} ({summary.saving_share:.0%})'}
+                       'You save': money(summary.saving)}
+    assert markdown_safe(f'{discount_text(summary)} ({DISCOUNT_NOTE})') in texts(at.markdown)
     assert markdown_safe(budget_text(summary)) in texts(at.markdown)
+    assert budget_source_text(summary) in texts(at.caption)
     assert not at.info and not at.warning
 
 
-@pytest.mark.parametrize('tier', ['no_games', 'unplayed_library'])
-def test_page_for_a_player_without_bundles(tables, tier):
-    at = run_page(player_of_tier(tables, tier, with_bundles=False))
+def test_page_shows_the_bundle_reason_only_when_there_is_one(tables):
+    bundles = tables['bundles']
+    gem = bundles[bundles['model'] == ALS_GEM]
+    with_reason = gem.groupby('user_id')['bundle_reason'].agg(lambda s: s.notna().any())
+    at = run_page(with_reason[with_reason].index[0])
+    assert not at.exception
+    reasons = [m.value for m in at.markdown if m.value.startswith('🤝')]
+    shown = gem[gem['user_id'] == with_reason[with_reason].index[0]].drop_duplicates('bundle_rank')
+    assert len(reasons) == shown['bundle_reason'].notna().sum() >= 1
+    assert reasons[0] == f'🤝 {markdown_safe(shown["bundle_reason"].dropna().iat[0])}'
+    at = run_page(with_reason[~with_reason].index[0])
+    assert not at.exception and not [m for m in at.markdown if m.value.startswith('🤝')]
+
+
+def test_page_shows_a_widened_budget(tables):
+    bundles = tables['bundles']
+    widened = bundles.loc[(bundles['model'] == ALS_GEM) & bundles['budget_widened'], 'user_id'].iat[0]
+    at = run_page(widened)
+    assert not at.exception
+    assert 'Budget widened to find a bundle' in texts(at.markdown)
+
+
+@pytest.mark.parametrize('tier', ['no_games', 'unplayed_library', 'cold'])
+def test_page_falls_back_to_popularity_without_an_als_list(tables, tier):
+    at = run_page(players_with(tables, gem=False, pop=True, als_list=False, tier=tier)[0])
+    assert not at.exception
+    assert at.selectbox[0].value == ALS_GEM
+    assert 'needs at least one game the player liked in training' in texts(at.info)
+    assert f'from {LABELS[POP]}' in texts(at.markdown) and at.dataframe
+
+
+def test_page_for_a_player_without_bundles(tables):
+    at = run_page(players_with(tables, gem=False, pop=False)[0])
     assert not at.exception
     assert 'No bundles for this player' in texts(at.warning)
     assert not at.dataframe
 
 
-def write_with_bundles(tmp_path, monkeypatch, frame, models=None):
+def test_page_picker_switches_to_popularity(tables):
+    at = run_page(players_with(tables, gem=True, pop=True)[0])
+    at = at.selectbox[0].select(POP).run()
+    assert not at.exception and f'from {LABELS[POP]}' in texts(at.markdown) and not at.info
+
+
+def write_with(tmp_path, monkeypatch, bundles=None, models=None):
     """Mock data with another bundles (and optionally models) table."""
     write_mock_data(tmp_path)
-    for name, table in [('bundles', frame), ('models', models)]:
+    for name, table in [('bundles', bundles), ('models', models)]:
         if table is not None:
             pq.write_table(pa.Table.from_pandas(table, schema=contract.arrow_schema(name), preserve_index=False),
                            tmp_path / f'{name}.parquet')
     monkeypatch.setenv(settings.DATA_DIR_ENV, str(tmp_path))
 
 
+def test_page_falls_back_with_a_neutral_note_when_the_list_exists(tmp_path, monkeypatch, tables):
+    """A player with an ALS + gem list but no gem bundle (too few priced lesser-known games, say)."""
+    bundles = tables['bundles']
+    user_id = players_with(tables, gem=True, pop=True, als_list=True)[0]
+    write_with(tmp_path, monkeypatch, bundles[~((bundles['user_id'] == user_id) & (bundles['model'] == ALS_GEM))])
+    at = run_page(user_id)
+    assert not at.exception
+    assert 'has no bundles for this player, so these come from' in texts(at.info)
+    assert f'from {LABELS[POP]}' in texts(at.markdown) and at.dataframe
+
+
 def test_page_before_bundles_exist(tmp_path, monkeypatch, tables):
-    write_with_bundles(tmp_path, monkeypatch, tables['bundles'].iloc[0:0])
-    at = run_page(player_of_tier(tables, 'warm'))
+    write_with(tmp_path, monkeypatch, tables['bundles'].iloc[0:0])
+    at = run_page(players_with(tables, gem=True, pop=True)[0])
     assert not at.exception
     assert 'Bundles not produced yet' in texts(at.info)
     assert not at.dataframe and not at.selectbox
 
 
-@pytest.fixture
-def two_models(tmp_path, monkeypatch, tables):
-    """Bundles from the blend (the default) for every player who has gem bundles, except one warm player."""
-    gem = tables['bundles']
-    only_gem = player_of_tier(tables, 'warm')
-    blend = gem[gem['user_id'] != only_gem].assign(model=BLEND)
-    write_with_bundles(tmp_path, monkeypatch, pd.concat([gem, blend], ignore_index=True))
-    return only_gem
-
-
-def test_page_picker_preselects_the_default(two_models, tables):
-    choices = bundle_choices(tables['models'], tables['bundles'].assign(model=BLEND).pipe(
-        lambda b: pd.concat([tables['bundles'], b])))
-    at = run_page(player_of_tier(tables, 'medium'))
-    assert not at.exception
-    picker = at.selectbox[0]
-    assert picker.value == BLEND and picker.options == [LABELS[m] for m in choices.names]
-    assert LABELS[BLEND] in texts(at.markdown)
-    at = picker.select_index(choices.names.index(ALS_GEM)).run()
-    assert not at.exception and LABELS[ALS_GEM] in texts(at.markdown) and not at.info
-
-
-def test_page_falls_back_when_the_model_has_no_bundles(two_models):
-    at = run_page(two_models)
-    assert not at.exception
-    assert at.selectbox[0].value == BLEND
-    assert 'has no bundles for this player' in texts(at.info)
-    assert LABELS[ALS_GEM] in texts(at.markdown) and at.dataframe
-
-
 def test_page_without_models_uses_model_names(tmp_path, monkeypatch, tables):
-    write_with_bundles(tmp_path, monkeypatch, tables['bundles'], models=tables['models'].iloc[0:0])
-    at = run_page(player_of_tier(tables, 'warm'))
+    write_with(tmp_path, monkeypatch, models=tables['models'].iloc[0:0])
+    at = run_page(players_with(tables, gem=True, pop=True)[0])
     assert not at.exception
     assert f'from {ALS_GEM}' in texts(at.markdown) and at.dataframe

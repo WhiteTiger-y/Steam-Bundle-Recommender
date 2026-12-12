@@ -2,9 +2,11 @@
 
 Shows the player chosen on the Player lookup page (``app.data.PLAYER_KEY``).
 The model picker lists only models that have bundles and appears when there
-is more than one; it preselects the default model when that has bundles.
-When the chosen model has none for the player, another model's bundles are
-shown instead.
+is more than one; it preselects ALS + gem boost (``PREFERRED_BUNDLE_MODEL``).
+When the chosen model has none for the player, the popularity bundles (or
+another model's) are shown instead, with a short note. Each card marks the
+anchor (the well-known game), the hidden gems, the discount, the budget and
+where it comes from, and the co-play sentence when the bundle has one.
 """
 import sys
 from pathlib import Path
@@ -15,8 +17,9 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from app.bundles import (bundle_choices, bundle_heading, bundle_table, bundles_to_show, budget_text,  # noqa: E402
-                         fallback_message, markdown_safe, money, summarize)
+from app.bundles import (DISCOUNT_NOTE, bundle_choices, bundle_heading, bundle_table,  # noqa: E402
+                         bundles_to_show, budget_source_text, budget_text, discount_text, fallback_message,
+                         markdown_safe, money, summarize)
 from app.data import chosen_player, load_or_stop  # noqa: E402
 from app.players import find_player  # noqa: E402
 
@@ -58,28 +61,39 @@ else:
 
 shown = bundles_to_show(bundles, player_id, chosen, choices)
 if shown.fell_back:
-    st.info(fallback_message(choices, chosen, shown.model))
+    recs = load_or_stop('recommendations')
+    has_list = bool(((recs['user_id'] == player_id) & (recs['model'] == chosen)).any())
+    st.info(fallback_message(choices, chosen, shown.model, has_list))
 if shown.rows.empty:
     st.warning('No bundles for this player.')
     st.page_link(RECS_PAGE, label='See their recommendations instead', icon=':material/arrow_forward:')
     st.stop()
 
-count = len(shown.rows)
+bundle_list = shown.bundles
+count = len(bundle_list)
 st.markdown(f'#### {count} bundle{"s" if count != 1 else ""} from {choices.labels[shown.model]}')
-st.caption('Each bundle has 3-5 games the player does not own, priced together; the best bundle comes first.')
+st.caption('Each bundle has 3-5 games the player does not own: one well-known game (⭐ anchor) plus lesser-known '
+           'picks, priced together. The best bundle comes first.')
 
 games = load_or_stop('games')
-for _, bundle in shown.rows.iterrows():
+for bundle in bundle_list:
     summary = summarize(bundle, games)
     with st.container(border=True):
-        st.markdown(f'##### {bundle_heading(int(bundle["bundle_rank"]), summary)}')
+        st.markdown(f'##### {bundle_heading(int(bundle["bundle_rank"].iat[0]), summary)}')
         total, price, saving = st.columns(3)
         total.metric('List total', money(summary.list_total))
         price.metric('Bundle price', money(summary.bundle_price))
-        saving.metric('You save', f'{money(summary.saving)} ({summary.saving_share:.0%})')
+        saving.metric('You save', money(summary.saving))
+        st.markdown(markdown_safe(f'{discount_text(summary)} ({DISCOUNT_NOTE})'))
         st.markdown(markdown_safe(budget_text(summary)))
+        st.caption(budget_source_text(summary))
+        if summary.bundle_reason:
+            st.markdown(f'🤝 {markdown_safe(summary.bundle_reason)}')
         st.dataframe(bundle_table(bundle, games), hide_index=True, width='stretch',
                      column_config={
+                         'Anchor': st.column_config.CheckboxColumn(
+                             '⭐ Anchor', width='small',
+                             help='The well-known game the bundle is built around.'),
                          'Hidden gem': st.column_config.CheckboxColumn(
                              '💎 Gem', width='small',
                              help='Hidden gem: a lesser-known game (outside the popular band).'),
