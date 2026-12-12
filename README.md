@@ -87,6 +87,8 @@ a game, with its twins merged into it. Models must read only
 
 ## App
 
+See the [frontend guide](docs/frontend.md) for setup, launch commands, and a walkthrough of the demo.
+
 A Streamlit demo app (`app/`). It reads one folder of exported Parquet tables
 and never starts Spark. Without settings it shows the committed mock data
 (`app/mock_data/`, made-up players and games), so it runs straight after a

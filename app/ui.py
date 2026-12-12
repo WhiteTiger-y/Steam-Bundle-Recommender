@@ -139,18 +139,24 @@ def game_rows(games: list, images: bool) -> str:
     return f'<div role="list">{"".join(game_row(g, images) for g in games)}</div>'
 
 
-def bundle_card(rank: int, games: list, summary: BundleSummary, images: bool) -> str:
+def bundle_card(rank: int, games: list, summary: BundleSummary, images: bool, tier=None) -> str:
     """A whole bundle: its games, why they go together, the budget and the price."""
-    counts = Counter(g for game in games for g in game.genres.split(', ') if g and g != '–')
+    counts = Counter(g for game in games for g in game.genres.split(' · ', 1)[-1].split(', ') if g and g != '–')
     theme = ' & '.join(g for g, _ in counts.most_common(2))
     title = f'Bundle {rank}' + (f' · {escape(theme)}' if theme else '')
     gems = f' · {summary.gems} discovery pick{"s" if summary.gems != 1 else ""}' if summary.gems else ''
     together = (f'<div class="sb-together"><b>Why these go together</b>{escape(summary.bundle_reason)}</div>'
                 if summary.bundle_reason else '')
     status = 'sb-ok' if summary.fits and not summary.widened else 'sb-warn'
+    headline = _without_icon(budget_text(summary))
+    note = budget_source_text(summary)
+    if tier:
+        status = 'sb-ok'
+        headline = f'{tier} · {money(summary.bundle_price / summary.games)} per game'
+        note = 'Average price after the simulated discount'
     return (f'<section class="sb-card"><h3>{title}<small>{summary.games} games{gems}</small></h3>'
-            f'<div class="sb-buy"><div><div class="{status}">{escape(_without_icon(budget_text(summary)))}</div>'
-            f'<div class="sb-note">{escape(budget_source_text(summary))}</div></div>'
+            f'<div class="sb-buy"><div><div class="{status}">{escape(headline)}</div>'
+            f'<div class="sb-note">{escape(note)}</div></div>'
             f'<div class="sb-buy-right"><span class="sb-note">You save {escape(money(summary.saving))}</span>'
             f'{price_block(summary)}</div></div>'
             f'{together}{game_rows(games, images)}</section>')

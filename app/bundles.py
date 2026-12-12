@@ -28,7 +28,7 @@ DISCOUNT_NOTE = 'the typical discount of real 3–5 game Steam bundles in our da
 
 def bundle_choices(models: pd.DataFrame, bundles: pd.DataFrame) -> ModelChoices | None:
     """The picker for the Bundles page: only models that have bundles, in ``models`` order (models missing
-    from ``models``, allowed when it is empty, go last by name, labelled with their name). The default is
+    from ``models``, allowed when it is empty, go last by name, labelled with their name). Live 2026 prefers Blend, then ALS + discovery. The historical default is
     PREFERRED_BUNDLE_MODEL when it has bundles, else the ``models`` default when that has some, else the
     first model that has some. None when bundles is empty.
     """
@@ -39,7 +39,9 @@ def bundle_choices(models: pd.DataFrame, bundles: pd.DataFrame) -> ModelChoices 
     known = [m for m in every.names if m in present] if every else []
     names = known + sorted(present - set(known))
     labels = {m: (every.labels[m] if every and m in every.labels else m) for m in names}
-    if 'als_2026_discovery' in present:
+    if 'blend_2026' in present:
+        default = 'blend_2026'
+    elif 'als_2026_discovery' in present:
         default = 'als_2026_discovery'
     elif PREFERRED_BUNDLE_MODEL in present:
         default = PREFERRED_BUNDLE_MODEL
