@@ -136,3 +136,10 @@ def test_the_full_app_gets_the_newest_folders_unless_the_terminal_says_otherwise
     (tmp_path / 'data/app_export_insights').mkdir()
     assert serve.app_environment({}, tmp_path)['STEAM_APP_DATA_DIR'].endswith('app_export_insights')
     assert serve.app_environment({'STEAM_APP_DATA_DIR': 'mine'}, tmp_path)['STEAM_APP_DATA_DIR'] == 'mine'
+
+
+def test_a_second_copy_says_it_is_already_running(site, monkeypatch):
+    port = site(problem='x').rsplit(':', 1)[1]
+    monkeypatch.setattr('sys.argv', ['serve.py', '--port', port, '--no-browser', '--no-app'])
+    with pytest.raises(SystemExit, match='Already running'):
+        serve.main()

@@ -149,6 +149,8 @@ def main():
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--no-app', action='store_true', help='do not start the full app')
     args = parser.parse_args()
+    if app_running(args.port):   # Windows would happily start a second copy on the same port
+        sys.exit(f'Already running: open http://localhost:{args.port}, or add --port {args.port + 10} for a second copy.')
     model = problem = None
     try:
         model = find_model()

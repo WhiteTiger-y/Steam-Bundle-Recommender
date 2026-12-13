@@ -73,7 +73,7 @@ Never put your key in a file, a screenshot or a chat. If it was seen, revoke it 
 | "The 2026 model is not on this computer" | Step 3: add `data/app_live_2026/` |
 | "This profile hides its game details" | In Steam: Edit Profile > Privacy Settings > Game details > Public |
 | The app shows the 2016 model or old tables | The terminal has old settings: open a new one and start again |
-| "Address already in use", or WinError 10048 | It already runs: open http://localhost:8600, or add `--port 8610` |
+| "Already running" | Open http://localhost:8600. To restart it, press Ctrl+C in its terminal first |
 
 ## Change it
 
