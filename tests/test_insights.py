@@ -75,3 +75,32 @@ def test_revenue_scenario_uses_top_bundles_only():
     paid_lesser = (10 + 10) * 0.75 + (5 + 10) * 0.75
     paid_all = 40 * 0.75 + 35 * 0.75
     assert r['lesser_known_share'] == pytest.approx(paid_lesser / paid_all)
+
+
+def test_wilson_interval_known_values():
+    # 10 hits in 20: the textbook Wilson 95% interval
+    assert insights.wilson_interval(0.5, 20) == pytest.approx((0.2993, 0.7007), abs=1e-4)
+
+
+def test_wilson_interval_stays_inside_zero_and_one_and_narrows():
+    low, high = insights.wilson_interval(0.0, 50)
+    assert low == pytest.approx(0.0) and 0 < high < 0.1
+    low, high = insights.wilson_interval(1.0, 50)
+    assert 0.9 < low < 1 and high == pytest.approx(1.0)
+    small, big = insights.wilson_interval(0.3, 100), insights.wilson_interval(0.3, 10000)
+    assert big[1] - big[0] < small[1] - small[0]
+
+
+def test_wilson_interval_rejects_bad_input():
+    with pytest.raises(ValueError):
+        insights.wilson_interval(0.5, 0)
+    with pytest.raises(ValueError):
+        insights.wilson_interval(1.5, 10)
+
+
+def test_unpaired_difference():
+    diff, low, high = insights.unpaired_difference(0.6, 100, 0.5, 100)
+    assert diff == pytest.approx(0.1)
+    assert (high - low) / 2 == pytest.approx(1.95996 * (0.0049) ** 0.5, abs=1e-5)
+    _, low, high = insights.unpaired_difference(0.4, 500, 0.4, 500)
+    assert low == pytest.approx(-high)

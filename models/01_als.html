@@ -3,7 +3,7 @@
 <html lang="en">
 <head><meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
-<title>01_als</title><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.1.10/require.min.js"></script>
+<title>01_als_v2</title><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.1.10/require.min.js"></script>
 <style type="text/css">
     pre { line-height: 125%; }
 td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
@@ -7993,8 +7993,8 @@ both rating options with several alphas, keep the best, then try <code>negative<
 <div class="highlight hl-ipython3"><pre><span></span><span class="n">RUNS</span> <span class="o">=</span> <span class="p">[</span>
     <span class="nb">dict</span><span class="p">(</span><span class="n">option</span><span class="o">=</span><span class="s1">'preference_weight'</span><span class="p">,</span> <span class="n">rank</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">reg_param</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span> <span class="n">negative</span><span class="o">=</span><span class="mf">0.0</span><span class="p">),</span>
 <span class="p">]</span>
-<span class="c1"># RUNS = [dict(option=o, rank=64, reg_param=0.05, alpha=a, negative=0.0)</span>
-<span class="c1">#         for o in als.RATING_OPTIONS for a in [5, 10, 20, 40]]</span>
+<span class="n">RUNS</span> <span class="o">=</span> <span class="p">[</span><span class="nb">dict</span><span class="p">(</span><span class="n">option</span><span class="o">=</span><span class="n">o</span><span class="p">,</span> <span class="n">rank</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">reg_param</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="n">a</span><span class="p">,</span> <span class="n">negative</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">o</span> <span class="ow">in</span> <span class="n">als</span><span class="o">.</span><span class="n">RATING_OPTIONS</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="p">[</span><span class="mi">5</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="mi">40</span><span class="p">]]</span>
 <span class="c1"># RUNS = [dict(option='preference_weight', rank=64, reg_param=0.05, alpha=10, negative=n) for n in [0.0, 0.5]]</span>
 <span class="n">MAX_ITER</span> <span class="o">=</span> <span class="mi">10</span>
 </pre></div>
@@ -8053,7 +8053,14 @@ harness. Each result is saved to <code>&lt;run&gt;/evaluation/&lt;model&gt;__&lt
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>als_preference_weight_r64_a10: hit@20 0.3789675854168071 | trained in 123.7s | total 157s
+<pre>als_preference_weight_r64_a5: hit@20 0.3707460071433385 | trained in 92.4s | total 125s
+als_preference_weight_r64_a10: hit@20 0.3789675854168071 | trained in 89.4s | total 116s
+als_preference_weight_r64_a20: hit@20 0.379590942785902 | trained in 89.2s | total 116s
+als_preference_weight_r64_a40: hit@20 0.3767605633802817 | trained in 90.6s | total 119s
+als_log_hours_r64_a5: hit@20 0.34353730035716695 | trained in 89.6s | total 117s
+als_log_hours_r64_a10: hit@20 0.3526181009501988 | trained in 90.9s | total 118s
+als_log_hours_r64_a20: hit@20 0.3459633398476986 | trained in 88.2s | total 113s
+als_log_hours_r64_a40: hit@20 0.3198328728350967 | trained in 87.4s | total 112s
 </pre>
 </div>
 </div>
@@ -8102,16 +8109,16 @@ novelty: popularity recommends almost nothing beyond the hits.</p>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>model                   als_preference_weight_r64_a10  genre_popularity  global_popularity
-answer_set players                                                                        
-all        10-19                               0.4248            0.2710             0.3100
-           20+                                 0.3554            0.2056             0.2308
-           3-9                                 0.4319            0.2971             0.3567
-           all players                         0.3790            0.2309             0.2638
-strong     10-19                               0.4650            0.2810             0.3123
-           20+                                 0.4336            0.2262             0.2518
-           3-9                                 0.4568            0.2930             0.3362
-           all players                         0.4419            0.2444             0.2734
+<pre>model                   als_log_hours_r64_a10  als_log_hours_r64_a20  als_log_hours_r64_a40  als_log_hours_r64_a5  als_preference_weight_r64_a10  als_preference_weight_r64_a20  als_preference_weight_r64_a40  als_preference_weight_r64_a5  genre_popularity  global_popularity
+answer_set players                                                                                                                                                                                                                                                               
+all        10-19                       0.4070                 0.4157                 0.4089                0.3842                         0.4248                         0.4351                         0.4394                        0.4040            0.2710             0.3100
+           20+                         0.3252                 0.3104                 0.2744                0.3244                         0.3554                         0.3517                         0.3450                        0.3546            0.2056             0.2308
+           3-9                         0.4127                 0.4249                 0.4206                0.3829                         0.4319                         0.4405                         0.4470                        0.4051            0.2971             0.3567
+           all players                 0.3526                 0.3460                 0.3198                0.3435                         0.3790                         0.3796                         0.3768                        0.3707            0.2309             0.2638
+strong     10-19                       0.4394                 0.4477                 0.4346                0.4275                         0.4650                         0.4764                         0.4775                        0.4440            0.2810             0.3123
+           20+                         0.3991                 0.3746                 0.3263                0.3980                         0.4336                         0.4309                         0.4209                        0.4279            0.2262             0.2518
+           3-9                         0.4367                 0.4450                 0.4347                0.4021                         0.4568                         0.4647                         0.4657                        0.4278            0.2930             0.3362
+           all players                 0.4109                 0.3962                 0.3589                0.4034                         0.4419                         0.4430                         0.4363                        0.4305            0.2444             0.2734
 {
   "global_popularity": {
     "catalog_coverage": 0.01636980491942324,
@@ -8127,12 +8134,61 @@ strong     10-19                               0.4650            0.2810         
     "little_known_share": 0.0,
     "novelty_bits": 2.3152368544577575
   },
+  "als_preference_weight_r64_a5": {
+    "catalog_coverage": 0.11374045801526718,
+    "popular_share": 0.989628681177977,
+    "mid_share": 0.010312352584405958,
+    "little_known_share": 5.89662376170901e-05,
+    "novelty_bits": 3.4440685821218397
+  },
   "als_preference_weight_r64_a10": {
     "catalog_coverage": 0.1255301102629347,
     "popular_share": 0.9838735763865489,
     "mid_share": 0.01606745737583395,
     "little_known_share": 5.89662376170901e-05,
-    "novelty_bits": 3.4877963847440556
+    "novelty_bits": 3.487796384744047
+  },
+  "als_preference_weight_r64_a20": {
+    "catalog_coverage": 0.14342663273960984,
+    "popular_share": 0.9730229462901813,
+    "mid_share": 0.026886919603746885,
+    "little_known_share": 9.013410607183773e-05,
+    "novelty_bits": 3.5136759277190905
+  },
+  "als_preference_weight_r64_a40": {
+    "catalog_coverage": 0.1669211195928753,
+    "popular_share": 0.9611522002830379,
+    "mid_share": 0.03868774850057281,
+    "little_known_share": 0.00016005121638924455,
+    "novelty_bits": 3.482281251222155
+  },
+  "als_log_hours_r64_a5": {
+    "catalog_coverage": 0.13027989821882952,
+    "popular_share": 0.9768389042388301,
+    "mid_share": 0.023021261540535076,
+    "little_known_share": 0.00013983422063481367,
+    "novelty_bits": 3.5421730974788415
+  },
+  "als_log_hours_r64_a10": {
+    "catalog_coverage": 0.15250212044105174,
+    "popular_share": 0.9687158838196644,
+    "mid_share": 0.031044881730574837,
+    "little_known_share": 0.00023923444976076556,
+    "novelty_bits": 3.4615021063093585
+  },
+  "als_log_hours_r64_a20": {
+    "catalog_coverage": 0.16963528413910092,
+    "popular_share": 0.9620644922164566,
+    "mid_share": 0.03768111058696678,
+    "little_known_share": 0.00025439719657658873,
+    "novelty_bits": 3.3550957164001773
+  },
+  "als_log_hours_r64_a40": {
+    "catalog_coverage": 0.18566581849024597,
+    "popular_share": 0.9527907877889346,
+    "mid_share": 0.04691859289709549,
+    "little_known_share": 0.00029061931396994405,
+    "novelty_bits": 3.346461038795753
   }
 }
 </pre>
@@ -8202,13 +8258,13 @@ anchor from <code>can_anchor</code> rows and the rest from <code>mid</code> / <c
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>Best: als_preference_weight_r64_a10 -&gt; D:\Coding\Steam-Bundle-Recommender\data\cleaned_data\20261205T005712Z_d4e4107d\models\als
+<pre>Best: als_preference_weight_r64_a20 -&gt; D:\Coding\Steam-Bundle-Recommender\data\cleaned_data\20261205T005712Z_d4e4107d\models\als
 +---------------+----------+-------+----------+
 |popularity_band|candidates|anchors|bundleable|
 +---------------+----------+-------+----------+
-|            mid|   2345360|      0|   1928321|
-|          niche|      5262|      0|      4748|
-|        popular|   9520578|6368344|   8298790|
+|            mid|   2699092|      0|   2202044|
+|          niche|      6476|      0|      5783|
+|        popular|   9165632|6116676|   7986708|
 +---------------+----------+-------+----------+
 
 </pre>
