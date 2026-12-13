@@ -8,7 +8,8 @@ PySpark. The pipeline runs top to bottom through these folders:
 2. **Evaluation harness** (`evaluation/`): one way to score every recommender
    on the frozen split, with popularity baselines.
 3. **Models** (`models/`): ALS, its gem boost and blend, the final test, bundles
-   and co-play rules (see [models/README.md](models/README.md)).
+   and co-play rules, player groups and list variety (see
+   [models/README.md](models/README.md); results are [below](#results)).
 4. **Exploratory analysis** (`notebooks/`): what is in each file and how the
    files relate.
 5. **Demo app** (`app/`): a Streamlit app that shows players, their
@@ -28,7 +29,7 @@ cleaning/
 evaluation/
 ├── harness.py                metrics, answer sets, popularity recommenders
 └── 01_popularity_baselines.ipynb
-models/                       ALS, gem boost, blend, recommendations, bundles, co-play rules
+models/                       ALS, gem boost, blend, recommendations, bundles, co-play rules, player groups
 app/                          demo web app (Streamlit) on exported tables; mock data in app/mock_data/
 extra_data/                   optional 2026 libraries for the same players (separate data set)
 notebooks/
@@ -46,29 +47,64 @@ Data stays out of Git, under `data/`:
 
 ```
 data/
-├── raw/                      raw_dir: the original .json.gz files, never edited
-│   └── cleaned_data/<run>/   one folder per pipeline run (output_dir by default)
-│       ├── staging/ canonical/ games/ features/   cleaning outputs
-│       ├── evaluation/       harness results
-│       └── models/           model factors and top-K lists
+├── *.json.gz                 the original files, never edited (raw_dir: "data")
+├── cleaned_data/<run>/       one folder per pipeline run (output_dir by default)
+│   ├── staging/ canonical/ games/ features/   cleaning outputs
+│   ├── reports/              one report per step
+│   ├── evaluation/           harness results, one JSON per model and split
+│   └── models/               model factors, top-K lists, bundles, player groups
+├── app_export/               tables for the app
+├── app_live/                 model files for the live Steam account lookup
 └── cache/                    EDA caches
 ```
 
+This is the layout with `"raw_dir": "data"`, which the team uses. The example
+config says `data/raw`; runs then go to `data/raw/cleaned_data/`.
+
 ## Running the pipeline
 
-1. Put `australian_users_items.json(.gz)`, `australian_user_reviews.json(.gz)`
-   and `steam_games.json(.gz)` in the folder named by `raw_dir`.
+1. Put `australian_users_items.json(.gz)`, `australian_user_reviews.json(.gz)`,
+   `steam_games.json(.gz)` and `bundle_data.json(.gz)` in the folder named by
+   `raw_dir`. The last one gives `models/07` its bundle discount.
 2. `pip install -r requirements.txt` (Python 3.10+, Java 17 for Spark).
 3. Create `config/local.json` with your overrides, for example
    `{"raw_dir": "data", "mode": "full"}`. The example config runs a quick
    sample of 200 players.
-4. Run `cleaning/01`, `02`, `03`, then `evaluation/01`. Each run writes to a new
-   timestamped folder under `<raw_dir>/cleaned_data/`; steps 2 and 3 continue
-   the newest run (or the one named by `run_id`). Re-running a step clears its
-   own outputs and everything after it.
+4. Run the steps below in order. `cleaning/01` starts a new timestamped folder
+   under `<raw_dir>/cleaned_data/`; every later step continues the newest run,
+   or the one named by `run_id` in the config.
 
-From the command line: `python tools/validate_notebook.py` executes all
-notebooks in order; `python -m pytest tests` runs the tests. The `.ipynb` files
+| Step | Writes to `<run>/` |
+|---|---|
+| `cleaning/01_load_sources` | `staging/`, `canonical/`: the raw files as tables |
+| `cleaning/02_game_cleaning` | `games/`: one row per game |
+| `cleaning/03_user_cleaning` | `features/`: the split, preferences, genre taste, tiers |
+| `evaluation/01_popularity_baselines` | `evaluation/`: scores of the two popularity baselines |
+| `models/01_als` | `models/als/`: player and game factors, top lists |
+| `models/02_als_cold_start` | `models/als_cold_start/`: how ALS does for new players |
+| `models/03_gem_boost` | `models/gem_boost/`, `models/als_gem/`: the lift for lesser-known games |
+| `models/04_blend` | `models/blend/`: ALS mixed with popularity |
+| `models/05_recommendations` | `models/recommendations/`, `models/chosen_models.json`: top 20 for every player |
+| `models/06_final_test` | `models/final_test/`: scores on the locked games. Run it **once**, with `RUN_TEST = True` |
+| `models/07_bundles` | `models/bundles/` |
+| `models/08_bundle_rules` | `models/bundle_rules/` and the reasons in `models/bundles/`. Always rerun it after 07 |
+| `models/09_player_segments` | `models/segments/`: player groups |
+| `models/10_beyond_accuracy` | `models/beyond_accuracy/`: variety, reach, a spending what-if |
+| `models/11_confidence_intervals` | `models/final_test/`: 95% intervals |
+
+Then build the two folders the app reads:
+
+```sh
+python -m app.export data/cleaned_data/<run> --out data/app_export --overwrite
+python -m app.live_model data/cleaned_data/<run> --out data/app_live
+```
+
+**Before re-running anything:** a cleaning step deletes its own outputs, the
+outputs of the cleaning steps after it, and all of `evaluation/`. Set `run_id`
+so that you know which run you are changing, or work on a copy of the folder.
+
+From the command line: `python tools/validate_notebook.py` executes the cleaning
+and evaluation notebooks in order; `python -m pytest tests` runs the tests. The `.ipynb` files
 are generated from the `.py` files next to them with
 `python tools/build_notebook.py`; edit the `.py` files.
 
@@ -103,6 +139,28 @@ In `features/`, `item_id` is the game group ID: the canonical Steam app ID of
 a game, with its twins merged into it. Models must read only
 `features/train_visible_*`, `preference_signals`, `user_genre_scores`,
 `game_popularity` and the `train_*` columns of `user_tiers` (`library_user_tier` includes hidden games).
+
+## Results
+
+One played game was hidden for each of 59,356 players in the 2016 data. A hit
+means it was among the player's 20 recommendations. All choices were made on a
+separate validation game; these test games were scored once.
+
+| Model | Hit@20 | 95% interval | NDCG@20 | Games shown to at least one player |
+|---|---|---|---|---|
+| Popular | 27.2% | 26.8-27.5 | 0.141 | 1.6% |
+| Popular in your genre | 23.7% | 23.3-24.0 | 0.122 | 2.6% |
+| **ALS** | **38.1%** | 37.7-38.5 | 0.190 | 14.3% |
+| ALS + gem boost | 36.0% | 35.6-36.3 | 0.178 | 23.3% |
+| Blend (app default) | 37.1% | 36.7-37.5 | 0.185 | 22.8% |
+
+ALS finds the most hidden games. The blend gives up one point to show more of
+the catalog and to serve players ALS knows little or nothing about.
+
+Every number and its source file: [Track B numbers](docs/presentation/track_b_numbers.md).
+Slides and charts: [docs/presentation/](docs/presentation/). The 2026 model uses
+other players and another catalog, so its scores are not comparable with these:
+see [2016 vs 2026](docs/model_training_2016_vs_2026.md).
 
 ## App
 
