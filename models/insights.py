@@ -1,7 +1,8 @@
-"""Helpers for the proposal's remaining objectives: player segments, diversity, exposure.
+"""Helpers for the proposal's remaining objectives: player segments, diversity, exposure,
+and confidence intervals for hit rates.
 
-Pure numpy/pandas so they are easy to test. Used by models/09_player_segments and
-models/10_beyond_accuracy.
+Pure numpy/pandas so they are easy to test. Used by models/09_player_segments,
+models/10_beyond_accuracy and models/11_confidence_intervals.
 """
 from itertools import combinations
 
@@ -159,3 +160,31 @@ def name_segments(profile, overall, genre_cols, min_lift=1.25):
         if seen[base] > 1:
             names[seg] = f'{base} ({seen[base]})'
     return names
+
+
+# ---------- confidence intervals ----------
+
+Z95 = 1.959963984540054   # two-sided 95%
+
+
+def wilson_interval(rate, n, z=Z95):
+    """Wilson score interval (low, high) for a hit rate measured on n answers."""
+    if n <= 0:
+        raise ValueError('n must be positive')
+    if not 0 <= rate <= 1:
+        raise ValueError('rate must be between zero and one')
+    denom = 1 + z * z / n
+    center = (rate + z * z / (2 * n)) / denom
+    half = z * np.sqrt(rate * (1 - rate) / n + z * z / (4 * n * n)) / denom
+    return max(0.0, float(center - half)), min(1.0, float(center + half))
+
+
+def unpaired_difference(rate_a, n_a, rate_b, n_b, z=Z95):
+    """Difference a - b with an unpaired interval: (difference, low, high).
+
+    Conservative when both models are scored on the same players and tend to hit for the
+    same ones: a paired interval would be narrower, but it needs hits per player.
+    """
+    diff = rate_a - rate_b
+    half = z * np.sqrt(rate_a * (1 - rate_a) / n_a + rate_b * (1 - rate_b) / n_b)
+    return float(diff), float(diff - half), float(diff + half)

@@ -22,7 +22,8 @@ lists to `evaluation/harness.py`, the same way the popularity baselines do.
 | `03_gem_boost.py` / `.ipynb` | gem boost: ALS scores x `1 + strength x k / (players + k)`, a lift that fades as a game gets players; strengths scored by the harness, trade-off chart, optional boosted bundle candidates |
 | `09_player_segments.py` / `.ipynb` | proposal objective 3: k-means player segments (library size, hours, backlog share, playtime concentration, genre shares; training data only), k by silhouette, stability by ARI; writes `<run>/models/segments/` |
 | `10_beyond_accuracy.py` / `.ipynb` | proposal objectives 5-7: list diversity (ILD), exposure (bands, catalog, Gini, developers), engagement proxy, bundle genre mix and co-play reasons, revenue scenario; reads saved lists only; writes `<run>/models/beyond_accuracy/` |
-| `insights.py` | helpers for 09 and 10 |
+| `11_confidence_intervals.py` / `.ipynb` | 95% intervals for the final-test hit rates and for the gaps between models; reads the saved test results only (no Spark, no new scoring); writes `confidence_intervals.csv`, `model_differences.csv` and a chart to `<run>/models/final_test/` |
+| `insights.py` | helpers for 09, 10 and 11 |
 
 Run `01_als` after `evaluation/01_popularity_baselines` (it reads the baselines'
 saved results for the comparison), then `02_als_cold_start` (it reuses the best
