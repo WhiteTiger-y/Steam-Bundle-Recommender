@@ -109,3 +109,17 @@ def test_mine_rules_drops_low_confidence_rules(spark):
     rules = bundle_rules.mine_rules(baskets, min_support=0.05, min_lift=1.0, min_confidence=0.5).toPandas()
     # a -> b: confidence 0.2 (dropped); b -> a: confidence 1.0, lift 2.0 (kept)
     assert list(zip(rules['antecedent_item_id'], rules['consequent_item_id'])) == [('b', 'a')]
+
+
+def test_saved_rules_are_read_not_mined_again(tmp_path, monkeypatch):
+    from cleaning import common
+    monkeypatch.setattr(common, 'start_spark', lambda *a: pytest.fail('mined although rules are saved'))
+    folder = tmp_path / 'models' / 'bundle_rules'
+    folder.mkdir(parents=True)
+    RULES.to_parquet(folder / 'part-0.parquet', index=False)
+    rules, info = bundle_rules.load_or_mine(tmp_path, {})          # rules from a teammate, without _info.json
+    pd.testing.assert_frame_equal(rules, RULES)
+    assert info == {}
+    (folder / bundle_rules.INFO).write_text('{"transactions": 5}')
+    rules, info = bundle_rules.load_or_mine(tmp_path, {})
+    assert len(rules) == len(RULES) and info == {'transactions': 5}

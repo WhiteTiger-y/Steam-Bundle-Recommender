@@ -216,10 +216,11 @@ def player_bundles(model: LiveModel, user_id: str, gem_list: pd.DataFrame | None
             ranked = gem_list[['item_id', 'rank']].join(info[['list_price', 'can_anchor', 'can_bundle', 'popularity_band']],
                                                         on='item_id').assign(user_id=user_id)
             rows += bundles.bundles_from_lists(ranked[ranked['can_bundle'].astype(bool)], budget, s['models']['als_gem'],
-                                               s['discount'])
+                                               s['discount'], compat=model.compatibility)
         mine = pd.DataFrame({'user_id': user_id, 'item_id': sorted(owned)}, dtype=object)
         rows += bundles.bundles_from_shared_list(bundles.shared_candidates(model.games), [user_id], mine, budget,
-                                                 s['models']['popularity'], s['discount'])
+                                                 s['models']['popularity'], s['discount'],
+                                                 compat=model.compatibility)
     if not rows:
         return pd.DataFrame()
     out = pd.DataFrame(rows)

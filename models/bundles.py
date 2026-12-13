@@ -7,8 +7,11 @@ A bundle is built from one player's ranked candidates (best first), all priced
 
 1. anchor: the best-ranked `can_anchor` game (popular band, priced) whose
    discounted price fits the budget;
-2. lesser-known picks: the best-ranked games in `GEM_BANDS` (mid, niche) that
-   still fit, up to `target_size` games in all;
+2. lesser-known picks: the best games in `GEM_BANDS` (mid, niche) that still
+   fit, up to `target_size` games in all. "Best" weighs three things
+   (`Compatibility`): the model's rank (engagement), a co-play rule with the
+   anchor (moves a game up `RULE_BONUS` places) and a genre the bundle does not
+   have yet (moves it up `GENRE_BONUS` places);
 3. if the bundle has fewer than `size[0]` games, or costs less than the
    budget's low end, more candidates are added in rank order (lesser-known
    first, then a second popular game) while they fit, up to `size[1]` games.
@@ -44,6 +47,8 @@ WIDEN_STEPS = (1.0, 1.25, 1.5, 1.75, 2.0)
 MIN_PRICED_GAMES = 3             # paid games a player needs for a personal budget
 ANCHOR_TRIES = 10                # anchors tried per bundle (best-ranked first) before widening the budget
 BUDGET_QUANTILES = (0.25, 0.75)
+RULE_BONUS = 20                  # places a lesser-known game moves up when a co-play rule links it to the anchor
+GENRE_BONUS = 20                 # places it moves up when it brings a genre the bundle does not have yet
 MONEY = re.compile(r'[^0-9.]')
 
 OUTPUT_COLUMNS = ['user_id', 'model', 'bundle_rank', 'position', 'item_id', 'list_price', 'reason_type',
@@ -129,6 +134,55 @@ def budget_bands(players, owned_prices, target_size=TARGET_SIZE, min_games=MIN_P
 
 
 # ---------------------------------------------------------------------------
+# Compatibility: co-play with the anchor and new genres
+# ---------------------------------------------------------------------------
+
+class Compatibility:
+    """What the builder knows about how games go together.
+
+    genres: Series item_id -> list of genres; `skip_genres` (how a game is sold,
+    not what it is) never count as variety. rules: the FP-Growth rules
+    (models/bundle_rules), read in both directions. The bonuses are in places of
+    the candidate ranking, so 0 for both gives the plain ranking.
+    """
+
+    def __init__(self, genres, rules, skip_genres=(), rule_bonus=RULE_BONUS, genre_bonus=GENRE_BONUS):
+        self.rule_bonus, self.genre_bonus = rule_bonus, genre_bonus
+        self._index = pd.Index(genres.index)
+        sets = [set() if g is None or isinstance(g, float) else set(g) - set(skip_genres) for g in genres]
+        bit = {name: 1 << i for i, name in enumerate(sorted(set().union(*sets)))}
+        if len(bit) > 62:
+            raise ValueError(f'{len(bit)} genres do not fit in one 64-bit mask')
+        # One extra slot at the end: a game not in `genres` (code -1) has no genre and no rule.
+        self._masks = np.array([sum(bit[g] for g in s) for s in sets] + [0], dtype=np.int64)
+        a = self._index.get_indexer(rules['antecedent_item_id'])
+        c = self._index.get_indexer(rules['consequent_item_id'])
+        known = (a >= 0) & (c >= 0)
+        pairs = pd.DataFrame({'a': np.r_[a[known], c[known]], 'c': np.r_[c[known], a[known]]}).drop_duplicates()
+        self._partners = {}
+        for game, partners in pairs.groupby('a')['c']:
+            linked = np.zeros(len(self._masks), dtype=bool)
+            linked[partners.to_numpy()] = True
+            self._partners[game] = linked
+
+    def codes(self, items):
+        return self._index.get_indexer(items)
+
+    def genre_masks(self, codes):
+        return self._masks[codes]
+
+    def linked(self, anchor_code, codes):
+        """Whether a co-play rule links each game to the anchor."""
+        partners = self._partners.get(anchor_code)
+        return np.zeros(len(codes), dtype=bool) if partners is None else partners[codes]
+
+    def has_rule(self, items):
+        """Whether a co-play rule links any two of these games."""
+        codes = self.codes(items)
+        return any(self.linked(code, codes).any() for code in codes)
+
+
+# ---------------------------------------------------------------------------
 # One player's bundles
 # ---------------------------------------------------------------------------
 
@@ -136,15 +190,17 @@ def bundle_price(list_total, discount):
     return round(list_total * (1 - discount), 2)
 
 
-def _one_bundle(prices, anchor, gem, free, low, high, discount, size, target_size, max_popular=MAX_POPULAR):
+def _one_bundle(prices, anchor, gem, free, low, high, discount, size, target_size, max_popular=MAX_POPULAR,
+                compat=None, codes=None):
     """Positions (into the candidate arrays) of one bundle inside [low, high], or None.
 
-    Tries anchors in rank order; for each, adds lesser-known games up to
-    `target_size`, then other games until the bundle has `size[0]` games and
+    Tries anchors in rank order; for each, adds lesser-known games (best first,
+    with the bonuses of `compat` when given) up to `target_size`, then other games until the bundle has `size[0]` games and
     reaches `low`. Every addition must keep the discounted price at most `high`.
     """
     keep = 1 - discount
-    gems, others = np.flatnonzero(gem), np.flatnonzero(~gem)
+    others = np.flatnonzero(~gem)
+    masks = None if compat is None else compat.genre_masks(codes)
     tried = 0
     for a in np.flatnonzero(anchor & free):
         if prices[a] * keep > high:
@@ -153,6 +209,26 @@ def _one_bundle(prices, anchor, gem, free, low, high, discount, size, target_siz
         if tried > ANCHOR_TRIES:
             return None
         picks, total = [a], prices[a]
+        place = np.arange(len(prices), dtype=float)
+        if compat is not None:
+            place -= compat.rule_bonus * compat.linked(codes[a], codes)
+
+        def add_gems(until):
+            nonlocal total
+            open_ = gem & free
+            open_[picks] = False
+            while not until():
+                open_ &= (total + prices) * keep <= high
+                if not open_.any():
+                    return
+                score = place
+                if compat is not None:
+                    have = np.bitwise_or.reduce(masks[picks])
+                    score = place - compat.genre_bonus * ((masks & ~have) != 0)
+                i = int(np.argmin(np.where(open_, score, np.inf)))
+                picks.append(i)
+                total += prices[i]
+                open_[i] = False
 
         def add(order, until):
             nonlocal total
@@ -165,9 +241,11 @@ def _one_bundle(prices, anchor, gem, free, low, high, discount, size, target_siz
                     picks.append(i)
                     total += prices[i]
 
-        add(gems, lambda: len(picks) >= target_size)
+        enough = lambda: len(picks) >= size[1] or total * keep >= low
+        add_gems(lambda: len(picks) >= target_size)
         add(others, lambda: len(picks) >= size[0])
-        add(np.concatenate([gems, others]), lambda: len(picks) >= size[1] or total * keep >= low)
+        add_gems(enough)
+        add(others, enough)
         price = total * keep
         if size[0] <= len(picks) <= size[1] and low <= price <= high:
             return picks
@@ -175,8 +253,10 @@ def _one_bundle(prices, anchor, gem, free, low, high, discount, size, target_siz
 
 
 def player_bundles(items, prices, anchor, gem, low, high, discount, n_bundles=N_BUNDLES, size=BUNDLE_SIZE,
-                   target_size=TARGET_SIZE, widen_steps=WIDEN_STEPS):
+                   target_size=TARGET_SIZE, widen_steps=WIDEN_STEPS, compat=None, codes=None):
     """Up to `n_bundles` bundles from one player's candidates (arrays in rank order, best first).
+
+    compat: a Compatibility for the bonuses; codes: `compat.codes(items)` when already known.
 
     Returns a list of dicts: positions (into the arrays, anchor first), widened (bool).
     No game is used twice.
@@ -184,12 +264,14 @@ def player_bundles(items, prices, anchor, gem, low, high, discount, n_bundles=N_
     prices = np.asarray(prices, dtype=float)
     anchor, gem = np.asarray(anchor, dtype=bool), np.asarray(gem, dtype=bool)
     free = np.ones(len(items), dtype=bool)
+    if compat is not None and codes is None:
+        codes = compat.codes(items)
     bundles = []
     for _ in range(n_bundles):
         found = None
         for factor in widen_steps:
             picks = _one_bundle(prices, anchor, gem, free, low / factor, high * factor, discount,
-                                size, target_size)
+                                size, target_size, compat=compat, codes=codes)
             if picks is not None:
                 found = {'positions': picks, 'widened': factor > 1.0}
                 break
@@ -226,26 +308,29 @@ def _flags(frame):
             frame['can_anchor'].to_numpy(dtype=bool), frame['popularity_band'].isin(GEM_BANDS).to_numpy())
 
 
-def bundles_from_lists(candidates, budgets, model, discount, **options):
+def bundles_from_lists(candidates, budgets, model, discount, compat=None, **options):
     """Bundles for every player in `candidates` (user_id, rank, item_id, list_price, can_anchor,
     popularity_band), each player's own ranked list. Unpriced games are skipped."""
     candidates = candidates[candidates['list_price'] > 0].sort_values(['user_id', 'rank'], kind='stable')
     budget_of = budgets.set_index('user_id').to_dict('index')
     items, prices, anchor, gem = _flags(candidates)
+    codes = None if compat is None else compat.codes(items)
     rows = []
     for user_id, index in candidates.groupby('user_id', sort=True).indices.items():
         budget = budget_of[user_id]
         found = player_bundles(items[index], prices[index], anchor[index], gem[index],
-                               budget['budget_low'], budget['budget_high'], discount, **options)
+                               budget['budget_low'], budget['budget_high'], discount, compat=compat,
+                               codes=None if codes is None else codes[index], **options)
         rows += bundle_rows(user_id, model, items[index], prices[index], found, budget, discount)
     return rows
 
 
-def bundles_from_shared_list(ranked, players, owned, budgets, model, discount, **options):
+def bundles_from_shared_list(ranked, players, owned, budgets, model, discount, compat=None, **options):
     """Bundles for `players` from one ranked list shared by everyone (popularity), skipping each player's
     owned games. ranked: item_id, list_price, can_anchor, popularity_band in rank order (priced only)."""
     ranked = ranked[ranked['list_price'] > 0].reset_index(drop=True)
     items, prices, anchor, gem = _flags(ranked)
+    codes = None if compat is None else compat.codes(items)
     owned_by = owned.groupby('user_id')['item_id'].agg(set).to_dict()
     budget_of = budgets.set_index('user_id').to_dict('index')
     rows = []
@@ -254,7 +339,8 @@ def bundles_from_shared_list(ranked, players, owned, budgets, model, discount, *
         keep = ~np.isin(items, list(mine)) if mine else np.ones(len(items), dtype=bool)
         budget = budget_of[user_id]
         found = player_bundles(items[keep], prices[keep], anchor[keep], gem[keep],
-                               budget['budget_low'], budget['budget_high'], discount, **options)
+                               budget['budget_low'], budget['budget_high'], discount, compat=compat,
+                               codes=None if codes is None else codes[keep], **options)
         rows += bundle_rows(user_id, model, items[keep], prices[keep], found, budget, discount)
     return rows
 

@@ -7,14 +7,13 @@ PySpark. The pipeline runs top to bottom through these folders:
    cleaning and user cleaning are separate steps.
 2. **Evaluation harness** (`evaluation/`): one way to score every recommender
    on the frozen split, with popularity baselines.
-3. **Models** (`models/`): ALS (Track B).
+3. **Models** (`models/`): ALS, its gem boost and blend, the final test, bundles
+   and co-play rules (see [models/README.md](models/README.md)).
 4. **Exploratory analysis** (`notebooks/`): what is in each file and how the
    files relate.
 5. **Demo app** (`app/`): a Streamlit app that shows players, their
    recommendations, bundles and the model comparison, from exported Parquet
    tables (see [App](#app)).
-
-`models/` holds a README with its planned files until the code lands.
 
 ## Contents
 
@@ -29,7 +28,7 @@ cleaning/
 evaluation/
 ├── harness.py                metrics, answer sets, popularity recommenders
 └── 01_popularity_baselines.ipynb
-models/                       ALS (Track B)
+models/                       ALS, gem boost, blend, recommendations, bundles, co-play rules
 app/                          demo web app (Streamlit) on exported tables; mock data in app/mock_data/
 extra_data/                   optional 2026 libraries for the same players (separate data set)
 notebooks/
@@ -37,7 +36,8 @@ notebooks/
 └── relations_of_data/        how the files relate (one row per game)
 config/local.example.json     every setting; copy to config/local.json to override
 tests/                        pytest, one file per step
-tools/                        build notebooks from their .py sources; execute them
+tools/                        build notebooks from their .py sources; execute them; time each stage
+Dockerfile, docker-compose.yml   run the app or the pipeline in a container
 docs/                         design notes and plans (Word)
 └── presentation/             slides, report and their charts
 ```
@@ -71,6 +71,25 @@ From the command line: `python tools/validate_notebook.py` executes all
 notebooks in order; `python -m pytest tests` runs the tests. The `.ipynb` files
 are generated from the `.py` files next to them with
 `python tools/build_notebook.py`; edit the `.py` files.
+
+To time the stages, run `python tools/time_stages.py`: it runs them in a new
+run folder and writes `<run>/reports/stage_runtimes.json`, which the app export
+picks up for the Insights page.
+
+### With Docker
+
+`docker-compose.yml` runs the app or single pipeline steps with Python and Java
+already installed. `data/` is mounted, not copied into the image.
+
+```sh
+docker compose up app                                    # mock data, http://localhost:8501
+STEAM_APP_DATA_DIR=data/app_export docker compose up app  # the shared export
+docker compose run --rm pipeline cleaning/01_load_sources.py
+```
+
+The pipeline service reads the raw files from `data/`. For a full run, give
+Docker more memory than the `driver_memory` set for Spark in the config. The
+containers were tested with mock data and a 200-player sample, not a full run.
 
 ### What each step decides
 
@@ -121,6 +140,8 @@ menu at the top:
 - **Library:** pick a player by tier or ID; their games, backlog and genre taste.
 - **Comparison:** what the comparison is for, how the models do on accuracy and
   discovery, and what their bundles contain. It needs no player.
+- **Insights:** player groups, games played together and pipeline run time.
+  Each tab needs its optional table in the export and says so when it is missing.
 - **About:** the project, and whether the tables pass the data contract.
 
 If the app fails after an update, rerun `pip install -r requirements.txt`: it

@@ -18,8 +18,8 @@ if str(ROOT) not in sys.path:
 import streamlit as st  # noqa: E402
 
 from app import ui  # noqa: E402
-from app.components import (ABOUT_PAGE, BUNDLES_PAGE, COMPARISON_PAGE, FEATURED_PAGE, LIBRARY_PAGE,  # noqa: E402
-                            RECS_PAGE)
+from app.components import (ABOUT_PAGE, BUNDLES_PAGE, COMPARISON_PAGE, FEATURED_PAGE, INSIGHTS_PAGE,  # noqa: E402
+                            LIBRARY_PAGE, RECS_PAGE)
 from app.settings import using_mock_data  # noqa: E402
 
 st.set_page_config(page_title='Steam Bundle Recommender', layout='wide')
@@ -35,6 +35,7 @@ page = st.navigation({
     '': [
         st.Page(LIBRARY_PAGE, title='Library', url_path='library'),
         st.Page(COMPARISON_PAGE, title='Comparison', url_path='comparison'),
+        st.Page(INSIGHTS_PAGE, title='Insights', url_path='insights'),
         st.Page(ABOUT_PAGE, title='About', url_path='about'),
     ],
 }, position='top')

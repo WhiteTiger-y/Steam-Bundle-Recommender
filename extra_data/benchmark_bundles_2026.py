@@ -19,7 +19,7 @@ MODELS = {'popularity': 'Popular', 'als_gem': 'ALS + discovery', 'blend': 'Blend
 SCENARIOS = {'default': Preferences(), 'limited': Preferences(minimum=15, maximum=25)}
 
 
-def pilot(folder, chosen):
+def pilot(folder, chosen, split='test'):
     source = folder / 'pilot'
     config, games = candidate_tables(source, chosen)
     training = pd.read_parquet(source / 'ratings.parquet')
@@ -33,11 +33,11 @@ def pilot(folder, chosen):
                     gem_strength=chosen['strength'], blend_k_weight=chosen['weight'])
     # Keep played titles for genre profiles, including games below the recommendation threshold.
     owned = pd.read_parquet(folder / 'interactions.parquet')
-    test = targets[targets.split == 'test'].set_index('user_id').item_id
+    test = targets[targets.split == split].set_index('user_id').item_id
     history = owned[owned.user_id.isin(test.index)]
     games = games[games.can_recommend | games.item_id.isin(history.item_id)]
     model = LiveModel(settings, factors.item_id.to_numpy(), np.stack(factors.features),
-                      pd.DataFrame(), pd.DataFrame(), games, genres, pd.DataFrame())
+                      pd.DataFrame(), pd.DataFrame(), games, genres, pd.read_parquet(source / 'rules.parquet'))
     return model, history.groupby('user_id'), test
 
 
@@ -47,7 +47,7 @@ def diversity(ids, genres):
     return sum(1 - len(a & b) / len(a | b) for a, b in pairs) / len(pairs)
 
 
-def record(counts, seen, rows, labels, name, target, owned, genres, gems, prefs):
+def record(counts, seen, rows, labels, name, target, owned, genres, gems, prefs, compat):
     packs = defaultdict(list)
     for row in rows:
         if row['model'] == name:
@@ -69,6 +69,8 @@ def record(counts, seen, rows, labels, name, target, owned, genres, gems, prefs)
         cells.add((style, price_tier(price)))
         counts['bundles'] += 1
         counts['diversity'] += diversity(ids, genres)
+        counts['co_play'] += int(compat.has_rule(ids))
+        counts['genres'] += len(set().union(*(genres[i] for i in ids)))
         counts['within'] += int((prefs.minimum is None or price >= prefs.minimum)
                                 and (prefs.maximum is None or price <= prefs.maximum))
         counts['price'] += price
@@ -83,7 +85,8 @@ def summary(c, seen, n, eligible, pool_size, limited):
 
     return dict(hits=c['hits'], hit=c['hits'] / n, eligible_hit=ratio('hits', eligible),
                 bundles=c['bundles'], items_per_player=c['slots'] / n,
-                diversity=ratio('diversity', c['bundles']), coverage=len(seen) / pool_size,
+                diversity=ratio('diversity', c['bundles']), co_play=ratio('co_play', c['bundles']),
+                genres_per_bundle=ratio('genres', c['bundles']), coverage=len(seen) / pool_size,
                 unique_games=len(seen), discovery=ratio('discovery', c['slots']),
                 completion=c['complete'] / n, tier_completion=None if limited else c['all_tiers'] / n,
                 compliance=ratio('within', c['bundles']) if limited else None,
@@ -125,7 +128,8 @@ def evaluate(folder):
             times[scenario].append(1000 * (scoring + perf_counter() - start))
             for name in MODELS.values():
                 key = (scenario, name)
-                record(stats[key], seen[key], rows, labels, name, target, owned, genres, gems, prefs)
+                record(stats[key], seen[key], rows, labels, name, target, owned, genres, gems, prefs,
+                       model.compatibility)
         if index % 100 == 0:
             print(index, 'accounts evaluated', flush=True)
 
