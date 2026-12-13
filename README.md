@@ -16,6 +16,18 @@ PySpark. The pipeline runs top to bottom through these folders:
    recommendations, bundles and the model comparison, from exported Parquet
    tables (see [App](#app)).
 
+## See it
+
+**[The scroll presentation](docs/presentation/web/README.md)** tells the whole project as a game level and ends
+in the app. From the repository root, with `requirements.txt` installed:
+
+```sh
+python docs/presentation/web/serve.py
+```
+
+It opens http://localhost:8600 and starts the app on http://localhost:8501. It runs straight after a checkout;
+[the guide](docs/presentation/web/README.md) says what to add for live Steam accounts.
+
 ## Contents
 
 ```
@@ -40,7 +52,7 @@ tests/                        pytest, one file per step
 tools/                        build notebooks from their .py sources; execute them; time each stage
 Dockerfile, docker-compose.yml   run the app or the pipeline in a container
 docs/                         design notes and plans (Word)
-└── presentation/             slides, report and their charts
+└── presentation/             slides, report and their charts; web/ is the scroll presentation
 ```
 
 Data stays out of Git, under `data/`:

@@ -1,6 +1,6 @@
 import pytest
 
-from tests.conftest import load_notebook_module
+from conftest import load_notebook_module
 
 charts = load_notebook_module('docs/presentation/make_charts.py', 'make_charts')
 
