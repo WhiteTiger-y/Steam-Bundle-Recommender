@@ -348,6 +348,65 @@ Rules: each low edge is below its high edge. `eval_group_low` is above
 `<eval_group_low>-<eval_group_high - 1>` and `<eval_group_high>+`
 (`app.contract.eval_group_labels`).
 
+## Optional tables
+
+The Insights page reads these. A folder may leave any of them out: exports made
+before they existed stay valid, and the page says what is missing. When a file
+is there, it is checked like the others. `python -m app.export` writes each one
+when the run has its source.
+
+### `player_segments`: one row per player: the group from models/09_player_segments
+
+Source: `<run>/models/segments/players.parquet` (`models/09_player_segments`), demo players only. Key: (`user_id`).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `user_id` | string | no | Anonymized player ID (see anonymize_user_id) |
+| `segment` | string | no | Group ID, as in segments |
+
+### `segments`: one row per player group, over every player of the run
+
+Source: `<run>/models/segments/profiles.csv`, with player counts from `players.parquet`. `EMPTY` and `UNPLAYED` players were not clustered, so their statistics are null. Key: (`segment`).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `segment` | string | no | Group ID: S1, S2, ..., or EMPTY / UNPLAYED |
+| `segment_name` | string | no | Readable name |
+| `players` | int64 | no | Players in the group (the whole run, not the demo sample) |
+| `library_games` | float64 | yes | Median games owned; null for EMPTY and UNPLAYED |
+| `hours` | float64 | yes | Median hours played |
+| `backlog_share` | float64 | yes | Mean share of owned games never played |
+| `top_game_share` | float64 | yes | Mean share of playtime in the most-played game |
+| `top_genres` | list<string> | no | Genres this group plays more than the average player, strongest first |
+
+### `co_play_rules`: fP-Growth rules from models/bundle_rules
+
+Source: `<run>/models/bundle_rules/` (FP-Growth, `models/bundle_rules.py`). Key: (`antecedent_item_id`, `consequent_item_id`).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `antecedent_item_id` | string | no | Players who play this game  |
+| `consequent_item_id` | string | no | ... also play this one |
+| `support` | float64 | no | Share of player lists with both games |
+| `confidence` | float64 | no | Share of the first game's players who also play the second |
+| `lift` | float64 | no | confidence / the second game's share among all players |
+
+### `stage_runtimes`: measured time per pipeline stage (tools/time_stages.py)
+
+Source: `<run>/reports/stage_runtimes.json` (`tools/time_stages.py`). Key: (`stage`).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `position` | int64 | no | Pipeline order |
+| `stage` | string | no | Source file without .py |
+| `seconds` | float64 | no | Wall-clock time, with Spark start-up and writing |
+| `mode` | string | no | Pipeline mode |
+| `spark_master` | string | no | Spark master, e.g. local[4] |
+| `driver_memory` | string | no | Spark driver memory |
+| `machine` | string | no | System and core count |
+| `timed_run_id` | string | no | The run that was timed; may differ from run_settings.run_id |
+| `note` | string | yes | What the time leaves out, if anything |
+
 ## Checks across tables
 
 When the tables are checked together (`validate_folder`):
@@ -360,6 +419,8 @@ When the tables are checked together (`validate_folder`):
   `can_anchor`;
 - no recommended or bundled game is in the player's `player_library`, and
   every `because_item_id` is;
+- every `segment` in `player_segments` is in `segments`, and every game in
+  `co_play_rules` is in `games` (when those tables are there);
 - `player_library` counts match `player_profile` for every player it covers;
 - tiers, evaluation groups and popularity bands follow `run_settings`, and
   `metrics` comes from the run in `run_settings`.
