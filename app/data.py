@@ -16,7 +16,7 @@ it, and it is gone when the session ends.
 import pandas as pd
 import streamlit as st
 
-from app.contract import ContractError, RunSettings, read_table, run_settings
+from app.contract import ContractError, RunSettings, read_table, run_settings, table_path
 from app.settings import data_dir
 
 PLAYER_KEY = 'player_id'
@@ -71,6 +71,13 @@ def load_or_stop(name: str, live: bool = True) -> pd.DataFrame:
         for problem in error.problems:
             st.write(f'- {problem}')
     st.stop()
+
+
+def load_optional(name: str) -> pd.DataFrame | None:
+    """An optional table (contract.OPTIONAL_TABLES), or None when this export does not have it."""
+    if not table_path(data_dir(), name).is_file():
+        return None
+    return load_or_stop(name, live=False)
 
 
 def run_settings_or_stop() -> RunSettings:

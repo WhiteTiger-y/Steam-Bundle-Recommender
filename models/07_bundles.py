@@ -13,7 +13,10 @@
 # | `global_popularity` | every player, cold and empty libraries included | the most-played priced games of each popularity band |
 #
 # - **Anchor:** the best-ranked `can_anchor` game (popular band, priced).
-# - **Lesser-known picks:** the best-ranked `mid` / `niche` games that still fit.
+# - **Lesser-known picks:** `mid` / `niche` games that still fit, ranked by three
+#   things: the model's rank (engagement), a co-play rule with the anchor
+#   (moves a game up `RULE_BONUS` places) and a genre not yet in the bundle
+#   (moves it up `GENRE_BONUS` places).
 # - **Budget:** 25th-75th percentile of the list prices of the paid games the
 #   player owns, x 4 games; players with fewer than 3 paid games get the band
 #   over all players. If nothing fits, the band is widened up to 2x and the
@@ -43,7 +46,7 @@ import numpy as np
 import pandas as pd
 
 from cleaning.common import find_run, load_config, source_path, source_records
-from models import als, bundles, reasons
+from models import als, bundle_rules, bundles, reasons
 
 # %% [markdown]
 # ## 1. Load the run
@@ -98,9 +101,23 @@ if __name__ == "__main__":
     print(budgets[['budget_low', 'budget_high']].describe().round(1).to_string())
 
 # %% [markdown]
-# ## 4. Build the bundles
+# ## 4. Co-play rules and genres
 #
-# About a minute or two on the full run.
+# The FP-Growth rules of this run (`models/bundle_rules/`). They are read when
+# they are already there and mined once when they are not (about 4 minutes, with
+# `"driver_memory": "4g"` in `config/local.json`). They come from training-visible
+# data only.
+
+# %%
+if __name__ == "__main__":
+    rules, _ = bundle_rules.load_or_mine(run_dir, config)
+    genres = read('games/game_groups', columns=['game_group_id', 'genres_clean']).set_index('game_group_id')['genres_clean']
+    compat = bundles.Compatibility(genres, rules, config['non_taste_genres'])
+
+# %% [markdown]
+# ## 5. Build the bundles
+#
+# A few minutes on the full run.
 
 # %%
 if __name__ == "__main__":
@@ -115,14 +132,14 @@ if __name__ == "__main__":
     gem_candidates = gem_candidates[gem_candidates['item_id'].isin(set(games.loc[games['can_bundle'], 'item_id']))]
     print(f"{GEM_MODEL}: {deep['user_id'].nunique():,} players with 200 candidates, "
           f"{top['user_id'].nunique():,} more with the top 20")
-    rows = bundles.bundles_from_lists(gem_candidates, budgets, GEM_MODEL, DISCOUNT)
+    rows = bundles.bundles_from_lists(gem_candidates, budgets, GEM_MODEL, DISCOUNT, compat)
     rows += bundles.bundles_from_shared_list(bundles.shared_candidates(games), players, owned, budgets,
-                                             POP_MODEL, DISCOUNT)
+                                             POP_MODEL, DISCOUNT, compat)
     out = pd.DataFrame(rows)
     print(f'{len(out):,} rows | {time.time() - started:.0f}s')
 
 # %% [markdown]
-# ## 5. Reasons
+# ## 6. Reasons
 #
 # - gem model: `hidden_gem` below the popular band, else `similar_players`
 #   (as on the Recommendations page), with the liked game closest in ALS as
@@ -154,7 +171,7 @@ if __name__ == "__main__":
     print(f'{time.time() - started:.0f}s')
 
 # %% [markdown]
-# ## 6. Check and save
+# ## 7. Check and save
 #
 # Fails instead of saving if a bundle has the wrong size, repeats a game, holds
 # a game that cannot be bundled or that the player owns, or if its prices do
@@ -176,7 +193,8 @@ if __name__ == "__main__":
         'rules': {'bundle_size': list(bundles.BUNDLE_SIZE), 'target_size': bundles.TARGET_SIZE,
                   'bundles_per_player': bundles.N_BUNDLES, 'gem_bands': list(bundles.GEM_BANDS),
                   'widen_steps': list(bundles.WIDEN_STEPS), 'budget_quantiles': list(bundles.BUDGET_QUANTILES),
-                  'min_priced_games': bundles.MIN_PRICED_GAMES},
+                  'min_priced_games': bundles.MIN_PRICED_GAMES, 'rule_bonus': compat.rule_bonus,
+                  'genre_bonus': compat.genre_bonus},
         'discount': discount_info,
         'budget_sources': budgets['budget_source'].value_counts().to_dict(),
         'models_summary': bundles.summary(out, games.set_index('item_id')['popularity_band'], len(players)),
@@ -186,7 +204,7 @@ if __name__ == "__main__":
     print(f'Saved {len(out):,} rows for {out["user_id"].nunique():,} players -> {target}')
 
 # %% [markdown]
-# ## 7. Look at one player
+# ## 8. Look at one player
 
 # %%
 if __name__ == "__main__":

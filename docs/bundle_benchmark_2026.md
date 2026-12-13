@@ -14,18 +14,33 @@ The default scenario requests one Cheap, Medium and High option per style. The l
 
 Run `2026-02faff9dc0d1` includes 7,688 paid candidates. Of 702 hidden targets, 502 were eligible for the paid catalog. The other 200 count as misses in the overall hit rate.
 
-| Budget | Model | Hits | Overall hit rate | Eligible hit rate | Coverage | Diversity | Discovery share |
-|---|---|---:|---:|---:|---:|---:|---:|
-| Default | Popular | 86 | 12.25% | 17.13% | 2.86% | 73.65% | 50.00% |
-| Default | ALS + discovery | 112 | 15.95% | 22.31% | 34.38% | 71.21% | 50.81% |
-| Default | Blend | 109 | 15.53% | 21.71% | 30.93% | 71.71% | 50.60% |
-| $15–$25 | Popular | 72 | 10.26% | 14.34% | 2.46% | 74.47% | 50.00% |
-| $15–$25 | ALS + discovery | 102 | 14.53% | 20.32% | 33.25% | 71.17% | 50.46% |
-| $15–$25 | Blend | 105 | 14.96% | 20.92% | 29.94% | 71.78% | 50.40% |
+| Budget | Model | Hits | Overall hit rate | Eligible hit rate | Coverage | Diversity | Discovery share | Co-play share | Genres per bundle |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Default | Popular | 81 | 11.54% | 16.14% | 2.97% | 78.22% | 50.00% | 31.05% | 6.16 |
+| Default | ALS + discovery | 100 | 14.25% | 19.92% | 34.25% | 74.09% | 50.87% | 19.39% | 6.04 |
+| Default | Blend | 99 | 14.10% | 19.72% | 30.62% | 74.59% | 50.60% | 21.27% | 6.05 |
+| $15–$25 | Popular | 68 | 9.69% | 13.55% | 2.60% | 78.89% | 50.00% | 31.04% | 6.06 |
+| $15–$25 | ALS + discovery | 100 | 14.25% | 19.92% | 33.00% | 74.40% | 50.47% | 20.34% | 6.04 |
+| $15–$25 | Blend | 98 | 13.96% | 19.52% | 29.49% | 74.94% | 50.38% | 20.66% | 6.04 |
 
 Each model produced 6,318 bundles per scenario. All 37,908 bundles passed the ownership and uniqueness checks. The default scenario covered every style and tier for every account. All 18,954 limited bundles fell within the price window.
 
-ALS + discovery recovered three more targets than Blend under default pricing. Blend recovered three more under the fixed budget. These small differences do not establish a statistically reliable winner. Both personalized methods covered a much larger share of the catalog than Popular.
+ALS + discovery and Blend are within two hits of each other under both budgets, so there is no reliable winner between them. Both personalized methods covered a much larger share of the catalog than Popular.
+
+### Effect of the co-play and genre bonuses
+
+The builder moves a game up the candidate list by 20 places when an FP-Growth rule links it to the bundle's first game, and by 20 places when it brings a genre the bundle lacks. The same values are used for the 2016 bundles. The rules used here were mined from the pilot players only, so no held-out account contributes to them. On the 702 validation accounts the bonuses changed hits by between -7 and +5 per model and scenario. The test accounts had already been scored once with the earlier builder, and were scored once more with the new one. The bonuses were not adjusted afterwards.
+
+| Budget | Model | Hits before | Hits after | Diversity before | Diversity after |
+|---|---|---:|---:|---:|---:|
+| Default | Popular | 86 | 81 | 73.65% | 78.22% |
+| Default | ALS + discovery | 112 | 100 | 71.21% | 74.09% |
+| Default | Blend | 109 | 99 | 71.71% | 74.59% |
+| $15–$25 | Popular | 72 | 68 | 74.47% | 78.89% |
+| $15–$25 | ALS + discovery | 102 | 100 | 71.17% | 74.40% |
+| $15–$25 | Blend | 105 | 98 | 71.78% | 74.94% |
+
+Hits fell in all six comparisons while bundles became more varied. This is a trade-off: the bonuses favor games that fit together over the highest-ranked games.
 
 ## Reading the metrics
 
@@ -36,6 +51,8 @@ ALS + discovery recovered three more targets than Blend under default pricing. B
 | Catalog coverage | Distinct games returned across players divided by the eligible paid pilot catalog. |
 | Genre diversity | For each pair in a bundle, one minus the number of shared genres divided by the number of distinct genres across the pair. Average over pairs first, then over bundles. |
 | Discovery share | Fraction of returned slots occupied by games with fewer than 100 pilot players. |
+| Co-play share | Share of bundles with at least one FP-Growth rule between two of their games. |
+| Genres per bundle | Distinct genres across the games of a bundle, averaged over bundles. |
 | Complete sets | Share of players receiving all three bundles in each of the three styles. |
 | All nine combinations | Share receiving every style and price tier combination in the default scenario. |
 | Budget compliance | Share of generated bundles within the explicit price window, inclusive. Read alongside complete sets. |

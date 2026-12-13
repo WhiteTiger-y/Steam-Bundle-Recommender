@@ -155,7 +155,7 @@ The ranking model scores individual games. The bundle builder then chooses a set
 
 ### Historical bundles
 
-The [historical builder](../models/bundles.py) produces up to three bundles per player and model from popularity or discovery-boosted ALS. Each contains three to five games, starts with a popular paid anchor, and includes lesser-known choices. At most two games may be popular. Within one model, a game appears in only one bundle for that player.
+The [historical builder](../models/bundles.py) produces up to three bundles per player and model from popularity or discovery-boosted ALS. Each contains three to five games, starts with a popular paid anchor, and includes lesser-known choices. At most two games may be popular. A lesser-known game moves up 20 places in the candidate list when an FP-Growth rule links it to the anchor, and 20 more when it adds a genre the bundle lacks. Within one model, a game appears in only one bundle for that player.
 
 For players with enough priced games, the builder multiplies the 25th and 75th percentiles of their paid game prices by four to estimate a spending range. It uses a population fallback for sparse libraries and can widen the range when necessary. The historical price slider filters the resulting bundles.
 
@@ -183,11 +183,11 @@ We use a **simulated 25.03% discount** derived from the historical project. The 
 
 By default the builder aims for one bundle per tier in each style, giving **nine bundles per selected model**. The sidebar can request three to six per style. The search tries prices near the target first, then the rest of the permitted range. If a player sets a $15–$25 budget, only Medium remains available and the builder looks for multiple distinct bundles within it.
 
-**Hard constraints** include ownership, excluded genres or tags, excluded title prefixes, explicit price bounds, and uniqueness across bundles from the same model. **Soft preferences** include favored genres and tags, the target price within a tier, and the preferred bundle size. A strong interest raises a game's priority without guaranteeing inclusion. If the search cannot assemble enough valid bundles, it returns fewer.
+**Hard constraints** include ownership, excluded genres or tags, excluded title prefixes, explicit price bounds, and uniqueness across bundles from the same model. **Soft preferences** include favored genres and tags, the target price within a tier, the preferred bundle size, a co-play rule with the first game, and a genre the bundle does not have yet. A strong interest raises a game's priority without guaranteeing inclusion. If the search cannot assemble enough valid bundles, it returns fewer.
 
 ### Explanations
 
-Individual recommendations can point to a related game in the player's library or explain that a game is popular. Blend uses the larger contribution to select the explanation. The [association rule module](../models/bundle_rules.py) uses Spark FP-Growth to identify games frequently played by the same people. It can add an explanation for a matching pair inside a bundle.
+Individual recommendations can point to a related game in the player's library or explain that a game is popular. Blend uses the larger contribution to select the explanation. The [association rule module](../models/bundle_rules.py) uses Spark FP-Growth to identify games frequently played by the same people. The builder uses these rules to favor games that go together, and a matching pair inside a bundle can supply its explanation.
 
 The 2026 run used up to 30 qualifying paid games per player and minimum support of 0.5%, compared with 0.05% historically. It produced 4,210 directed rules. A missing rule leaves the bundle without a co-play explanation. An association does not establish that one game caused someone to play another.
 
@@ -234,7 +234,7 @@ The scores measure recovery of individual played games. They do not establish th
 
 ## 7. Application and live requests
 
-The [Streamlit entry point](../app/Home.py) combines two data sources. The historical export contains nine Parquet tables described in the [data contract](data_contract.md). The local presentation export contains 1,000 sample profiles, while the comparison metrics come from the full historical experiment. The live model package separately contains game factors, catalog mappings, metadata, genre statistics, rules and a settings manifest.
+The [Streamlit entry point](../app/Home.py) combines two data sources. The historical export contains nine required Parquet tables and up to four optional ones, described in the [data contract](data_contract.md). The local presentation export contains 1,000 sample profiles, while the comparison metrics come from the full historical experiment. The live model package separately contains game factors, catalog mappings, metadata, genre statistics, rules and a settings manifest.
 
 | Page | What the user can do |
 |---|---|
@@ -243,6 +243,7 @@ The [Streamlit entry point](../app/Home.py) combines two data sources. The histo
 | Store → Recommended Games | Compare the available individual rankings and read game-level reasons. |
 | Store → Bundle Recommendations | Switch ranking models, browse styles and set optional preferences in the live sidebar. |
 | Comparison | Switch between the 2016 experiment and the 2026 model and [bundle benchmarks](bundle_benchmark_2026.md). Live requests leave these metrics unchanged. |
+| Insights | See player groups, games often played together and pipeline run time. Each tab needs its optional table in the export. |
 | About | Check the export, run identity and table validation. |
 
 ### What happens after a player pastes a Steam link

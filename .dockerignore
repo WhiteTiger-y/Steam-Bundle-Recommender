@@ -1,0 +1,15 @@
+# Only code goes into the image. data/ is mounted at run time and never copied in.
+*
+!requirements.txt
+!app
+!cleaning
+!config/local.example.json
+!evaluation
+!extra_data
+!models
+!tests
+!tools
+!.streamlit
+**/__pycache__
+**/*.ipynb
+**/*.html

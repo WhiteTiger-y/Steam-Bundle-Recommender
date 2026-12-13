@@ -8,6 +8,7 @@ from app.backlog import genre_scores
 from app.data import using_2026, choose_player, chosen_player, load_or_stop, player_label, run_settings_or_stop
 from app.players import find_player, random_player
 
+INSIGHTS_PAGE = 'pages/7_Insights.py'
 FEATURED_PAGE = 'pages/0_Featured.py'
 LIBRARY_PAGE = 'pages/1_Library.py'
 RECS_PAGE = 'pages/3_Recommendations.py'

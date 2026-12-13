@@ -1,10 +1,10 @@
 # %% [markdown]
 # # Why these games go together: FP-Growth co-play rules for `bundle_reason`
 #
-# `07_bundles` picks each bundle's games. This notebook explains the bundles
-# with one line each, taken from what players actually play together. For
-# example: "Players who play PAYDAY 2 are 3.1x as likely to also play Dead
-# Realm (12% of them do)."
+# `07_bundles` picks each bundle's games, and already favors games with a
+# co-play rule. This notebook explains the bundles with one line each, taken
+# from what players actually play together. For example: "Players who play
+# PAYDAY 2 are 3.1x as likely to also play Dead Realm (12% of them do)."
 #
 # 1. **Transactions:** one per player, the priced, bundleable games they have
 #    played, from training-visible data only (`features/train_visible_interactions`,
@@ -26,13 +26,13 @@
 # - `bundle_reason` filled in `<run>/models/bundles/`;
 # - a `bundle_reason` section added to `<run>/models/bundles_summary.json`.
 #
-# Run after `07_bundles`. Mining takes about 4 minutes on the full run with
+# Run after `07_bundles`. It reads the rules 07 used. They are mined only when
+# the run has none yet, which takes about 4 minutes on the full run with
 # `"driver_memory": "4g"` in `config/local.json`.
 
 # %%
 import json
 import sys
-import time
 from pathlib import Path
 
 ROOT = next(p for p in [Path.cwd().resolve(), *Path.cwd().resolve().parents]
@@ -42,7 +42,7 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd
 
-from cleaning.common import find_run, load_config, start_spark
+from cleaning.common import find_run, load_config
 from models import bundle_rules
 
 # %% [markdown]
@@ -60,24 +60,16 @@ if __name__ == "__main__":
     names = games.set_index('item_id')['name'].to_dict()
     bands = games.set_index('item_id')['popularity_band']
     print('Run:', run_id, '|', f'{len(rows):,} bundle rows')
-    spark = start_spark(config, 'SteamBundleRules')
 
 # %% [markdown]
-# ## 2. Transactions and FP-Growth
+# ## 2. The co-play rules
+#
+# `07_bundles` already used them to pick games, so they are normally read, not
+# mined again.
 
 # %%
 if __name__ == "__main__":
-    started = time.time()
-    baskets = bundle_rules.transactions(
-        spark.read.parquet(str(run_dir / 'features/train_visible_interactions')),
-        spark.read.parquet(str(run_dir / 'features/game_popularity'))).cache()
-    n_baskets = baskets.count()
-    print(f'{n_baskets:,} transactions; min support {bundle_rules.MIN_SUPPORT} '
-          f'= {bundle_rules.MIN_SUPPORT * n_baskets:.0f} players')
-    rules = bundle_rules.mine_rules(baskets).toPandas()
-    baskets.unpersist()
-    print(f'{len(rules):,} single-game rules with lift >= {bundle_rules.MIN_LIFT} and confidence >= '
-          f'{bundle_rules.MIN_CONFIDENCE} | {time.time() - started:.0f}s')
+    rules, rules_info = bundle_rules.load_or_mine(run_dir, config)
 
 # %% [markdown]
 # ## 3. Pick a rule for each bundle
@@ -96,26 +88,18 @@ if __name__ == "__main__":
 
 # %%
 if __name__ == "__main__":
-    target = models_dir / 'bundle_rules'
-    target.mkdir(parents=True, exist_ok=True)
-    for old in target.glob('*.parquet'):
-        old.unlink()
-    rules.to_parquet(target / 'part-0.parquet', index=False)
     for old in (models_dir / 'bundles').glob('*.parquet'):
         old.unlink()
     out.to_parquet(models_dir / 'bundles' / 'part-0.parquet', index=False)
     summary_path = models_dir / 'bundles_summary.json'
     summary = json.loads(summary_path.read_text(encoding='utf-8')) if summary_path.exists() else {}
     summary['bundle_reason'] = {
-        'settings': {'top_k': bundle_rules.TOP_K, 'min_support': bundle_rules.MIN_SUPPORT,
-                     'min_lift': bundle_rules.MIN_LIFT,
-                     'min_confidence': bundle_rules.MIN_CONFIDENCE, 'source': 'features/train_visible_interactions (played)'},
-        'transactions': n_baskets,
+        **rules_info,
         'rules': len(rules),
         'models': reason_info,
     }
     summary_path.write_text(json.dumps(summary, indent=2), encoding='utf-8')
-    print(f'Saved {len(rules):,} rules -> {target}; bundle_reason filled in {models_dir / "bundles"}')
+    print(f'bundle_reason filled in {models_dir / "bundles"}')
 
 # %% [markdown]
 # ## 5. Look at some rules and bundles

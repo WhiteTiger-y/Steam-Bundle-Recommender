@@ -59,6 +59,7 @@ Open **About → Data check** to confirm the folder and run ID. Game covers load
 | Store → Bundle Recommendations | Compare bundle prices, estimated budgets, and co-play explanations. The historical price slider filters existing bundles. For a 2026 live account, the sidebar rebuilds bundles from the session library. |
 | Store → Recommended Games | Switch models and compare the top 20 games. Discovery picks are games outside the most-played group. |
 | Comparison | Switch between the historical experiment, 2026 model results and the [2026 bundle benchmark](bundle_benchmark_2026.md). Compare default bundles with a $15–$25 price limit. |
+| Insights | Browse player groups, games often played together, and how long each pipeline stage took. A tab without data says which stage produces it. |
 | About | Check the data source, historical pricing assumptions, and table validation results. |
 
 ## Optional Steam account lookup
@@ -68,10 +69,10 @@ With real data, **Library → Use a Steam account** can load a public library by
 ## Frontend files
 
 - [Home.py](../app/Home.py) defines navigation and loads the shared theme.
-- [pages/](../app/pages/) contains the six page layouts.
+- [pages/](../app/pages/) contains the seven page layouts.
 - [ui.py](../app/ui.py), [components.py](../app/components.py), and [charts.py](../app/charts.py) define cards, shared controls, and charts.
 - [settings.py](../app/settings.py) selects the data folder. [data.py](../app/data.py) loads tables and keeps the selected player across pages.
-- The [data contract](data_contract.md) describes the nine tables and how to create a new export.
+- The [data contract](data_contract.md) describes the nine required tables, the optional ones, and how to create a new export.
 
 
 ## Customize 2026 live bundles

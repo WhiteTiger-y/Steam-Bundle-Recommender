@@ -40,11 +40,13 @@ def price_tier(price):
     return next(name for name, low, high, _ in TIERS if low <= price <= high)
 
 
-def _pick(prices, anchors, gems, free, discount, low, high, target, style):
+def _pick(prices, anchors, gems, free, discount, low, high, target, style, compat=None, codes=None):
     """Try a window around the target first, then the full permitted interval.
 
     Build a ranked prefix and search for a final game that fits the remaining
     price range. Only the explicit bounds and tier edges are hard constraints.
+    `compat` (models/bundles.Compatibility) moves up games with a co-play rule
+    with the anchor and games that bring a new genre, as in the 2016 builder.
     """
     keep = 1 - discount
     sizes = {'Best Match': (3, 4, 5), 'Explore': (4, 3, 5), 'Budget': (5, 4, 3)}[style]
@@ -54,6 +56,17 @@ def _pick(prices, anchors, gems, free, discount, low, high, target, style):
     if not len(starts) or not len(discovery):
         return None
     target = min(high, max(low, target))
+    places = np.arange(len(prices), dtype=float)
+    masks = None if compat is None else compat.genre_masks(codes)
+
+    def best_first(options, linked, picks):
+        """The candidates in `options`, best first, given what is already in the bundle."""
+        if compat is None:
+            return options
+        have = np.bitwise_or.reduce(masks[picks])
+        score = places[options] - linked[options] - compat.genre_bonus * ((masks[options] & ~have) != 0)
+        return options[np.argsort(score, kind='stable')]
+
     windows = [(max(low, target * .8), min(high, target * 1.2)), (low, high)]
     for floor, ceiling in dict.fromkeys(windows):
         for size in sizes:
@@ -63,18 +76,22 @@ def _pick(prices, anchors, gems, free, discount, low, high, target, style):
                 # Leave room for the remaining games, particularly on low budgets.
                 picks = [anchor]
                 total = prices[anchor]
-                for i in discovery[:100]:
-                    if len(picks) == size - 1:
+                linked = None if compat is None else compat.rule_bonus * compat.linked(codes[anchor], codes)
+                options = discovery[:100]
+                while len(picks) < size - 1:
+                    options = options[(total + prices[options]) * keep < ceiling]
+                    if not len(options):
                         break
-                    if (total + prices[i]) * keep < ceiling:
-                        picks.append(i)
-                        total += prices[i]
+                    i = best_first(options, linked, picks)[0]
+                    picks.append(i)
+                    total += prices[i]
+                    options = options[options != i]
                 if len(picks) != size - 1:
                     continue
                 totals = (total + prices) * keep
                 fits = available & (totals >= floor - .005001) & (totals <= ceiling + .005001)
                 fits[picks] = False
-                for last in np.flatnonzero(fits):
+                for last in best_first(np.flatnonzero(fits), linked, picks):
                     price = bundles.bundle_price(round(total + prices[last], 2), discount)
                     if floor <= price <= ceiling:
                         return picks + [last], price
@@ -85,6 +102,7 @@ def build_groups(model, user_id, rankings, owned, excluded, budget, main_genre, 
     """Build each model independently. Map contiguous ranks to styles even when a group is short."""
     settings = model.settings
     games = model.games
+    compat = model.compatibility
     pool = games[games.can_bundle & games.can_recommend & (games.list_price > 0)
                  & ~games.item_id.isin(owned | excluded)].set_index('item_id')
     sources = {'popularity': (pool, pool)}
@@ -122,6 +140,7 @@ def build_groups(model, user_id, rankings, owned, excluded, budget, main_genre, 
             anchors = frame.can_anchor.to_numpy(dtype=bool)
             gems = frame.popularity_band.isin(bundles.GEM_BANDS).to_numpy()
             free = np.ones(len(frame), dtype=bool)
+            codes = compat.codes(ids)
             discount = settings['discount']
             minimum = preferences.minimum if preferences.minimum is not None else 0
             maximum = preferences.maximum if preferences.maximum is not None else np.inf
@@ -131,7 +150,7 @@ def build_groups(model, user_id, rankings, owned, excluded, budget, main_genre, 
             packs = []
             while ranges and len(packs) < preferences.count:
                 lo, hi, target = ranges.pop(0)
-                found = _pick(prices, anchors, gems, free, discount, lo, hi, target, style)
+                found = _pick(prices, anchors, gems, free, discount, lo, hi, target, style, compat, codes)
                 if found is None:
                     continue
                 picks, price = found

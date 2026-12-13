@@ -28,6 +28,9 @@ What it does:
   models, validation and test;
 - writes empty tables, with a note, for whatever the run does not have yet
   (an older run without ``models/``, ``models/bundles/`` or ``evaluation/``);
+- writes the optional tables of the Insights page when the run has their source:
+  ``models/segments/`` (``players.parquet``, ``profiles.csv``),
+  ``models/bundle_rules/`` and ``reports/stage_runtimes.json``;
 - records the run's settings in ``run_settings``, so the app's tier, group and
   band labels match the run;
 - validates every table against the contract before writing anything.
@@ -47,7 +50,7 @@ import pyarrow as pa  # noqa: E402
 import pyarrow.dataset as ds  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
 
-from app.contract import (BECAUSE_REASONS, GENRE_SCORE_RANGE, SPLITS, TABLES, anonymize_user_id,  # noqa: E402
+from app.contract import (ALL_TABLES, BECAUSE_REASONS, GENRE_SCORE_RANGE, SPLITS, TABLES, anonymize_user_id,  # noqa: E402
                           arrow_schema, table_path, validate_folder, validate_tables)
 from app.settings import (DATA_DIR_ENV, DEFAULT_USER_ID_SALT, MOCK_DATA_DIR, USER_ID_SALT_ENV,  # noqa: E402
                           user_id_salt)
@@ -60,6 +63,9 @@ EVALUATION = 'evaluation'                 # harness results, <model>__<split>.js
 CHOSEN_MODELS = 'models/chosen_models.json'  # Track B: the models the app offers (optional)
 RECOMMENDATIONS = 'models/recommendations'   # Track B: lists for every player, raw user IDs (optional)
 BUNDLES = 'models/bundles'                   # Track A: one row per bundle game, raw user IDs (optional)
+SEGMENTS = 'models/segments'                 # models/09: players.parquet, profiles.csv (optional)
+RULES = 'models/bundle_rules'                # FP-Growth rules (optional)
+RUNTIMES = 'reports/stage_runtimes.json'     # tools/time_stages.py (optional)
 TOP_K = 20                                   # games per list the app shows
 
 # The Parquet folders read from the run, and the columns used from each.
@@ -383,6 +389,49 @@ def metrics_table(run_dir: Path, run_id: str, models: pd.DataFrame | None = None
     return (pd.DataFrame(rows, columns=columns) if rows else pd.DataFrame(columns=columns)), notes
 
 
+def segment_tables(run_dir: Path, ids: dict) -> tuple[dict, list]:
+    """player_segments (demo players, anonymized) and segments (every player of the run); notes."""
+    players_path, profiles_path = run_dir / SEGMENTS / 'players.parquet', run_dir / SEGMENTS / 'profiles.csv'
+    if not (players_path.is_file() and profiles_path.is_file()):
+        return {}, [f'no {SEGMENTS}/ (players.parquet, profiles.csv): the Insights page has no player groups']
+    players = pd.read_parquet(players_path, columns=['user_id', 'segment', 'segment_name'])
+    profiles = pd.read_csv(profiles_path).set_index('segment')
+    sizes = players.groupby(['segment', 'segment_name']).size().rename('players').reset_index()
+    genre_cols = [c for c in profiles.columns if c.startswith('genre_')]
+    overall = (profiles[genre_cols].mul(profiles['players'], axis=0)).sum() / profiles['players'].sum()
+
+    def top_genres(segment):
+        if segment not in profiles.index:
+            return []
+        lift = (profiles.loc[segment, genre_cols].astype(float) / overall[overall > 0]).dropna()
+        return [c.removeprefix('genre_').replace('_', ' ') for c in lift[lift >= 1.1].nlargest(3).index]
+
+    stats = ['library_games', 'hours', 'backlog_share', 'top_game_share']
+    table = sizes.join(profiles[stats], on='segment').astype({c: 'float64' for c in stats})
+    table['top_genres'] = table['segment'].map(top_genres)
+    demo = players[players['user_id'].isin(ids)]
+    return {'segments': table.sort_values(['players', 'segment'], ascending=[False, True], ignore_index=True),
+            'player_segments': pd.DataFrame({'user_id': demo['user_id'].map(ids), 'segment': demo['segment']})
+            .sort_values('user_id', ignore_index=True)}, []
+
+
+def rules_table(run_dir: Path) -> tuple[dict, list]:
+    if not (run_dir / RULES).is_dir():
+        return {}, [f'no {RULES}/: the Insights page has no co-play patterns']
+    rules = pd.read_parquet(run_dir / RULES, columns=ALL_TABLES['co_play_rules'].column_names)
+    return {'co_play_rules': rules.sort_values(['lift', 'antecedent_item_id', 'consequent_item_id'],
+                                               ascending=[False, True, True], ignore_index=True)}, []
+
+
+def runtimes_table(run_dir: Path) -> tuple[dict, list]:
+    path = run_dir / RUNTIMES
+    if not path.is_file():
+        return {}, [f'no {RUNTIMES}: the Insights page has no run times (tools/time_stages.py measures them)']
+    stages = pd.DataFrame(json.loads(path.read_text(encoding='utf-8'))['stages'])
+    return {'stage_runtimes': stages.rename(columns={'run_id': 'timed_run_id'}).assign(
+        position=range(1, len(stages) + 1), note=stages.get('note'), seconds=lambda d: d['seconds'].astype('float64'))}, []
+
+
 def run_settings_table(settings: dict, per_tier: int | None, exported_at: str) -> pd.DataFrame:
     (tier_low, tier_high), (group_low, group_high), (band_low, band_high) = (
         settings['user_tier_edges'], settings['eval_group_edges'], settings['popularity_band_edges'])
@@ -414,7 +463,7 @@ def check_out_dir(out_dir: Path, run_dir: Path, overwrite: bool) -> None:
         return
     if not out.is_dir():
         raise ExportError(f'--out is a file, not a folder: {out}')
-    tables = {table_path(out, name).name for name in TABLES}
+    tables = {table_path(out, name).name for name in ALL_TABLES}
     entries = sorted(p.name for p in out.iterdir())
     foreign = [name for name in entries if name not in tables]
     if foreign:
@@ -456,12 +505,19 @@ def export_run(run_dir, out_dir=DEFAULT_OUT, players_per_tier: int | None = DEFA
     if frames['metrics'].empty:
         notes.append(f'no harness results in {EVALUATION}/: metrics is empty')
 
-    tables = {name: to_arrow(name, frames.get(name)) for name in TABLES}
+    for optional, found in (segment_tables(run_dir, ids), rules_table(run_dir), runtimes_table(run_dir)):
+        frames.update(optional)
+        notes += found
+
+    tables = {name: to_arrow(name, frames.get(name)) for name in ALL_TABLES if name in TABLES or name in frames}
     problems = [p for found in validate_tables(tables).values() for p in found]
     if problems:
         raise ValueError('The exported tables break the data contract; nothing was written:\n  '
                          + '\n  '.join(problems))
     out_dir.mkdir(parents=True, exist_ok=True)
+    for name in ALL_TABLES:  # an optional table of an earlier export must not stay next to the new ones
+        if name not in tables:
+            table_path(out_dir, name).unlink(missing_ok=True)
     for name, table in tables.items():
         pq.write_table(table, table_path(out_dir, name))
     problems = [p for found in validate_folder(out_dir).values() for p in found]

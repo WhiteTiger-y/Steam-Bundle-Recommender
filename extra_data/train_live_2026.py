@@ -29,6 +29,21 @@ def game_stats(games, owned):
     return out
 
 
+def co_play_rules(spark, dest):
+    """FP-Growth rules of one fit, from its own ratings only (the pilot's never see held-out accounts)."""
+    stats = pd.read_parquet(dest / 'games.parquet')
+    played = pd.read_parquet(dest / 'ratings.parquet')
+    priced = stats[(stats.list_price > 0) & (stats.train_players >= 5)]
+    baskets = (played[played.item_id.isin(priced.item_id)].sort_values(
+        ['playtime_min', 'item_id'], ascending=[False, True]).groupby('user_id').head(30)
+        .groupby('user_id').item_id.agg(list))
+    baskets = baskets[baskets.str.len() >= 2]
+    baskets.rename('items').to_frame().to_parquet(dest / 'baskets.parquet', index=False)
+    rules = bundle_rules.mine_rules(spark.read.parquet(str(dest / 'baskets.parquet')), min_support=0.005)
+    rules.toPandas().to_parquet(dest / 'rules.parquet', index=False)
+    print(dest.name, 'rules complete', flush=True)
+
+
 def train(folder):
     config = load_config(ROOT)
     owned = pd.read_parquet(folder / 'interactions.parquet')
@@ -52,15 +67,7 @@ def train(folder):
                 dest / 'item_factors.parquet', index=False)
             (dest / 'params.json').write_text(json.dumps(fm.params))
             print(name, fm.params, flush=True)
-        priced = stats[(stats.list_price > 0) & (stats.train_players >= 5)]
-        baskets = (played[played.item_id.isin(priced.item_id)].sort_values(
-            ['playtime_min', 'item_id'], ascending=[False, True]).groupby('user_id').head(30)
-            .groupby('user_id').item_id.agg(list))
-        baskets = baskets[baskets.str.len() >= 2]
-        baskets.rename('items').to_frame().to_parquet(dest / 'baskets.parquet', index=False)
-        rules = bundle_rules.mine_rules(spark.read.parquet(str(dest / 'baskets.parquet')), min_support=0.005)
-        rules.toPandas().to_parquet(dest / 'rules.parquet', index=False)
-        print('Rules complete')
+            co_play_rules(spark, dest)
     finally:
         spark.stop()
 

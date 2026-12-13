@@ -59,6 +59,8 @@ def bundles(report):
     frame = pd.DataFrame([{'Model': name, 'Hits': m['hits'], 'Bundle hit rate': m['hit'],
                            'Eligible hit rate': m['eligible_hit'], 'Coverage': m['coverage'],
                            'Genre diversity': m['diversity'], 'Discovery share': m['discovery'],
+                           **({'Co-play share': m['co_play'], 'Genres per bundle': round(m['genres_per_bundle'], 1)}
+                              if 'co_play' in m else {}),  # reports made before the co-play bonus lack these
                            'Games per player': round(m['items_per_player'], 1)}
                           for name, m in models.items()])
     baseline = models['Popular']['hits']
@@ -67,7 +69,8 @@ def bundles(report):
              f"**{models['Blend']['hits'] - baseline:+d}**. Each player contributed one target.")
     charts(frame, [('Bundle hit rate', 'Players whose hidden game appeared in any of their bundles.'),
                    ('Coverage', 'Share of paid candidates used across all players.')])
-    table(frame, ['Bundle hit rate', 'Eligible hit rate', 'Coverage', 'Genre diversity', 'Discovery share'])
+    table(frame, ['Bundle hit rate', 'Eligible hit rate', 'Coverage', 'Genre diversity', 'Discovery share',
+                  *(['Co-play share'] if 'Co-play share' in frame else [])])
     st.caption('Eligible hit rate counts targets in the paid catalog before budget limits. '
                'Bundle hit rate includes every player. Bundles expose more games than a top-20 list.')
 
@@ -82,7 +85,7 @@ def bundles(report):
                                                    range=['#60c5fb', '#bb9dff', '#abd653']),
                         legend=alt.Legend(orient='top', title=None)),
         order=alt.Order('Order:Q'), tooltip=['Model:N', 'Style:N', 'Hits:Q'])
-    st.altair_chart(bars.properties(height=130, background='transparent'), width='stretch')
+    st.altair_chart(bars.properties(height=220, background='transparent'), width='stretch')
     st.caption('Best Match is Popular Picks for the popularity baseline.')
     with st.expander('Metric definitions and style counts'):
         st.dataframe(hits.pivot(index='Model', columns='Style', values='Hits').reindex(list(models)).reset_index(),
@@ -90,7 +93,8 @@ def bundles(report):
         st.write('Each hit counts one recovered game. Styles share a no-repeat rule and are built in order, '
                  'so later styles draw from a smaller pool. Popular uses the same style and price rules.')
         st.write('Genre diversity averages the fraction of unshared genres over pairs of games within each '
-                 'bundle. Discovery share counts game slots with fewer than 100 pilot players.')
+                 'bundle. Discovery share counts game slots with fewer than 100 pilot players. Co-play share is the '
+                 'fraction of bundles with at least one FP-Growth rule between two of their games.')
 
     st.markdown('#### Delivery checks')
     check = 'Within budget' if limited else 'All nine combinations'

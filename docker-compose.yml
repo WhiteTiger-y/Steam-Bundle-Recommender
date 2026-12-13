@@ -1,0 +1,27 @@
+# docker compose up app                     the web app on http://localhost:8501 (mock data unless set below)
+# docker compose run --rm pipeline <file>   one pipeline step, e.g. cleaning/01_load_sources.py
+#
+# Set STEAM_APP_DATA_DIR, STEAM_APP_LIVE_DIR and STEAM_API_KEY in the terminal, not in this file.
+services:
+  app:
+    build: .
+    image: steam-bundle-recommender
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      STEAM_APP_DATA_DIR: ${STEAM_APP_DATA_DIR:-}
+      STEAM_APP_LIVE_DIR: ${STEAM_APP_LIVE_DIR:-}
+      STEAM_API_KEY: ${STEAM_API_KEY:-}
+    volumes:
+      - ./data:/project/data:ro
+  pipeline:
+    build: .
+    image: steam-bundle-recommender
+    profiles: [pipeline]
+    entrypoint: ["python"]
+    environment:
+      STEAM_RAW_DIR: /project/data
+      STEAM_RUN_ID: ${STEAM_RUN_ID:-}
+      MPLBACKEND: Agg
+    volumes:
+      - ./data:/project/data

@@ -1,6 +1,8 @@
 """Co-play rules (FP-Growth) and the one-line `bundle_reason` of each bundle.
 
-Used by models/08_bundle_rules.
+Used by models/07_bundles (which games go together, see models/bundles.Compatibility)
+and models/08_bundle_rules (the reason line). Rules are mined once per run:
+`load_or_mine` reads `<run>/models/bundle_rules/` when it is there.
 
 Rules come from Spark MLlib FP-Growth over training players' libraries:
 
@@ -19,6 +21,10 @@ likely to know), then the highest lift, then the highest confidence. Both
 directions of a pair have the same lift, so the confidence picks the direction
 that reads better. Bundles with no such rule keep `bundle_reason` empty.
 """
+import json
+import time
+from pathlib import Path
+
 import pandas as pd
 
 from models.bundles import GEM_BANDS
@@ -64,6 +70,44 @@ def mine_rules(baskets, min_support=MIN_SUPPORT, min_lift=MIN_LIFT, min_confiden
             .select(F.col('antecedent')[0].alias('antecedent_item_id'),
                     F.col('consequent')[0].alias('consequent_item_id'),
                     'support', 'confidence', 'lift'))
+
+
+SETTINGS = {'top_k': TOP_K, 'min_support': MIN_SUPPORT, 'min_lift': MIN_LIFT, 'min_confidence': MIN_CONFIDENCE,
+            'source': 'features/train_visible_interactions (played)'}
+INFO = '_info.json'  # next to the rules; Parquet readers skip names starting with "_"
+
+
+def load_or_mine(run_dir, config):
+    """(rules, info) of a run: the saved ones, else mined with Spark and saved.
+
+    Delete `<run>/models/bundle_rules/` to mine again, for example after changing
+    the settings above. info: the settings and the number of transactions, or {}
+    for rules saved without it.
+    """
+    folder = Path(run_dir) / 'models' / 'bundle_rules'
+    if any(folder.glob('*.parquet')):
+        info = json.loads((folder / INFO).read_text(encoding='utf-8')) if (folder / INFO).is_file() else {}
+        rules = pd.read_parquet(folder)
+        missing = [c for c in RULE_COLUMNS if c not in rules.columns]
+        if missing:
+            raise ValueError(f'{folder} has no columns {missing}')
+        print(f'{len(rules):,} co-play rules read from {folder}')
+        return rules, info
+    from cleaning.common import start_spark
+    started = time.time()
+    spark = start_spark(config, 'SteamBundleRules')
+    try:
+        read = lambda name: spark.read.parquet(str(Path(run_dir) / 'features' / name))
+        baskets = transactions(read('train_visible_interactions'), read('game_popularity')).cache()
+        info = {**SETTINGS, 'transactions': baskets.count()}
+        rules = mine_rules(baskets).toPandas()
+    finally:
+        spark.stop()
+    folder.mkdir(parents=True, exist_ok=True)
+    rules.to_parquet(folder / 'part-0.parquet', index=False)
+    (folder / INFO).write_text(json.dumps(info, indent=2), encoding='utf-8')
+    print(f"{len(rules):,} co-play rules from {info['transactions']:,} transactions | {time.time() - started:.0f}s")
+    return rules, info
 
 
 # ---------------------------------------------------------------------------

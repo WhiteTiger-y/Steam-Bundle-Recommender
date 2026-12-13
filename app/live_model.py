@@ -16,6 +16,7 @@ import hashlib
 import json
 import sys
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +43,14 @@ class LiveModel:
     games: pd.DataFrame     # features/game_popularity + genres_clean, in popularity order
     genres: pd.DataFrame    # genre, population_share, population_like_rate
     rules: pd.DataFrame     # FP-Growth rules (models/bundle_rules.RULE_COLUMNS)
+
+    @cached_property
+    def compatibility(self):
+        """Co-play and genre bonuses for the bundle builder (models/bundles.Compatibility), built once."""
+        from models.bundles import Compatibility
+        games = self.games[self.games['can_bundle'].astype(bool)]
+        return Compatibility(games.set_index('item_id')['genres_clean'], self.rules,
+                             self.settings['config']['non_taste_genres'])
 
 
 def popularity_order(games: pd.DataFrame) -> pd.DataFrame:

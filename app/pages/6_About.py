@@ -8,7 +8,7 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from app.contract import TABLES, read_table, run_settings, validate_folder  # noqa: E402
+from app.contract import read_table, run_settings, validate_folder  # noqa: E402
 from app.settings import DATA_DIR_ENV, data_dir, using_mock_data  # noqa: E402
 
 st.title('About')
@@ -59,7 +59,8 @@ if any(problems.values()):
         for problem in found:
             st.write(f'- {problem}')
 else:
-    st.success(f'All {len(TABLES)} tables pass the data contract: ' + ', '.join(f'`{n}`' for n in TABLES))
+    checked = [name for name in problems if name != 'cross-table']
+    st.success(f'All {len(checked)} tables pass the data contract: ' + ', '.join(f'`{n}`' for n in checked))
     run = run_settings(read_table(folder, 'run_settings'))
     sample = ('every player' if run.demo_players_per_tier is None
               else f'a demo sample of up to {run.demo_players_per_tier} players per tier')
