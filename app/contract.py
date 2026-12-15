@@ -2,7 +2,7 @@
 
 The app reads one folder of Parquet files, ``<table>.parquet`` per table
 (``app/settings.py`` says which folder). This module is the source of truth for
-those tables; ``docs/data_contract.md`` describes the same thing in prose.
+those tables; ``app/data_contract.md`` describes the same thing in prose.
 
 - ``TABLES``: every table with its columns, types, allowed values and key.
 - ``arrow_schema(name)``: the exact Arrow schema; the export job casts to it.

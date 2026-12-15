@@ -67,7 +67,7 @@ def load_or_stop(name: str, live: bool = True) -> pd.DataFrame:
     except FileNotFoundError:
         st.error(f'Table `{name}` is missing from `{data_dir()}`. See the About page for the data check.')
     except ContractError as error:
-        st.error(f'Table `{name}` breaks the data contract (docs/data_contract.md):')
+        st.error(f'Table `{name}` breaks the data contract (app/data_contract.md):')
         for problem in error.problems:
             st.write(f'- {problem}')
     st.stop()

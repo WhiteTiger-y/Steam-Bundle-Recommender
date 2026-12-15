@@ -55,10 +55,8 @@ config/local.example.json     every setting; copy to config/local.json to overri
 tests/                        pytest, one file per step
 tools/                        build notebooks from their .py sources; execute them; time each stage
 Dockerfile, docker-compose.yml   run the app or the pipeline in a container
-docs/                         project guide, data contract, frontend guide
-├── steam_2026/               2026 extension: plan, training, benchmark, delivery summary
-├── reports/                  team write-ups (Word)
-└── presentation/             slides, speaking script and charts; web/ is the scroll presentation
+docs/
+└── presentation/             slides, speaking script, charts, 2016 vs 2026 results; web/ is the scroll presentation
 ```
 
 Data stays out of Git, under `data/`:
@@ -178,11 +176,11 @@ the catalog and to serve players ALS knows little or nothing about.
 Every number and its source file: [Track B numbers](docs/presentation/track_b_numbers.md).
 Slides and charts: [docs/presentation/](docs/presentation/). The 2026 model uses
 other players and another catalog, so its scores are not comparable with these:
-see [2016 vs 2026](docs/steam_2026/model_training_2016_vs_2026.md).
+see [2016 vs 2026](docs/presentation/model_training_2016_vs_2026.md).
 
 ## App
 
-See the [frontend guide](docs/frontend.md) for setup, launch commands, and a walkthrough of the demo.
+The tables the app reads are described in [app/data_contract.md](app/data_contract.md).
 
 A Streamlit demo app (`app/`). It reads one folder of exported Parquet tables
 and never starts Spark. Without settings it shows the committed mock data
@@ -247,7 +245,7 @@ STEAM_APP_DATA_DIR=data/app_export streamlit run app/Home.py             # bash
 
 The About page says which folder it reads and whether every table passes the
 data contract. Player IDs in the export are salted hashes, not Steam
-usernames. `docs/data_contract.md` describes the tables and how to make a new
+usernames. `app/data_contract.md` describes the tables and how to make a new
 export from a run folder (`python -m app.export`).
 
 ### Try it with a Steam account

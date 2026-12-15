@@ -1,6 +1,6 @@
 # steam_2026/
 
-For the catalog-backed Streamlit extension, see the [2016 and 2026 training comparison](../docs/steam_2026/model_training_2016_vs_2026.md).
+For the catalog-backed Streamlit extension, see the [2016 and 2026 training comparison](../docs/presentation/model_training_2016_vs_2026.md).
 It includes reproduction commands and the launch settings. The original `als_2026.py`
 experiment is separate from the new serving package.
 

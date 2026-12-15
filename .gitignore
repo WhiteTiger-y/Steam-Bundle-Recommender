@@ -34,3 +34,7 @@ venv/
 
 # Local tool settings
 .claude/
+
+# Only the presentation part of docs/ is shared in Git; other docs stay local
+/docs/*
+!/docs/presentation/

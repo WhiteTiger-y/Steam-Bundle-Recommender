@@ -1,6 +1,6 @@
 """Bundles logic (app/bundles.py) on small frames and the mock data, and the Bundles page in Streamlit's AppTest.
 
-The bundles table has one row per bundle game (Track A's format, docs/data_contract.md).
+The bundles table has one row per bundle game (Track A's format, app/data_contract.md).
 """
 from html import escape
 

@@ -2,7 +2,7 @@
 
     python docs/presentation/web/build_data.py
 
-Reads the frozen run, data/app_live, data/app_live_2026 and docs/steam_2026/model_training_2016_vs_2026.md.
+Reads the frozen run, data/app_live, data/app_live_2026 and docs/presentation/model_training_2016_vs_2026.md.
 Changes none of them. The output holds no player IDs: game data, totals and one made-up library.
 """
 import json
@@ -45,8 +45,8 @@ def similar(model, names):
 
 
 def season_2026():
-    """The held-out results table of docs/steam_2026/model_training_2016_vs_2026.md."""
-    text = (ROOT / 'docs' / 'steam_2026' / 'model_training_2016_vs_2026.md').read_text(encoding='utf-8')
+    """The held-out results table of docs/presentation/model_training_2016_vs_2026.md."""
+    text = (ROOT / 'docs' / 'presentation' / 'model_training_2016_vs_2026.md').read_text(encoding='utf-8')
     table = text[text.index('Hit@20 on post-2016 targets'):]
     rows = re.findall(r'^\| (Popularity|ALS|Boosted ALS|Blend) \| ([\d.]+)% \| [\d.]+ \| [\d.]+% \| ([\d.]+)% \|', table, re.M)
     if len(rows) != 4:
