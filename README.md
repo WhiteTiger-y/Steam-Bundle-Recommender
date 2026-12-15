@@ -28,6 +28,8 @@ python docs/presentation/web/serve.py
 It opens http://localhost:8600 and starts the app on http://localhost:8501. It runs straight after a checkout;
 [the guide](docs/presentation/web/README.md) says what to add for live Steam accounts.
 
+The app can also run online on Streamlit Community Cloud: see [deploy/README.md](deploy/README.md).
+
 ## Contents
 
 ```
