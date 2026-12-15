@@ -3,7 +3,7 @@
 <html lang="en">
 <head><meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
-<title>01_als_v2</title><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.1.10/require.min.js"></script>
+<title>07_bundles</title><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.1.10/require.min.js"></script>
 <style type="text/css">
     pre { line-height: 125%; }
 td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
@@ -7796,57 +7796,57 @@ a.anchor-link {
 <!-- End of mermaid configuration --></head>
 <body class="jp-Notebook" data-jp-theme-light="true" data-jp-theme-name="JupyterLab Light">
 <main>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=ce8015d7">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=183f35ad">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h1 id="ALS:-learn-each-player's-taste-from-who-liked-what">ALS: learn each player's taste from who liked what<a class="anchor-link" href="#ALS:-learn-each-player's-taste-from-who-liked-what">¶</a></h1><p>Implicit-feedback ALS (Spark MLlib) gives every player and every game a few
-hidden taste numbers, learned from training data only. A player's score for a
-game is how well their numbers match; the best unowned, recommendable games
-become the player's list. The whiteboard page "How ALS works" walks through
-the idea with a 4-player example.</p>
-<p>Every run here is scored by <code>evaluation/harness.py</code> on the same split as the
-popularity baselines, so the numbers compare directly. <strong>The bar to beat:
-global popularity (hit@20 0.264 on validation in the full run).</strong></p>
-<p>Tune on validation; the test split is used once, for the final table.</p>
+<h1 id="Bundles-for-the-app:-one-well-known-game-plus-lesser-known-picks,-inside-a-budget">Bundles for the app: one well-known game plus lesser-known picks, inside a budget<a class="anchor-link" href="#Bundles-for-the-app:-one-well-known-game-plus-lesser-known-picks,-inside-a-budget">¶</a></h1><p>The project's goal: suggest 3-5 game bundles a player would buy, built
+around one game they are likely to want and filled with lesser-known games
+they probably have not found yet, at a price that fits what they usually pay.</p>
+<p>Two sets of bundles (<code>models/bundles.py</code> has the rules):</p>
 <table>
 <thead>
 <tr>
-<th>Setting</th>
-<th>What it controls</th>
+<th>Model (as in <code>chosen_models.json</code>)</th>
+<th>Players</th>
+<th>Candidates</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>option</code></td>
-<td>what fills the table: the 0-1 <code>preference_weight</code> from cleaning/03, or log(1 + hours)</td>
+<td>ALS + gem boost (<code>..._gem&lt;strength&gt;</code>)</td>
+<td>everyone with an ALS list</td>
+<td><code>models/als_gem/bundle_candidates</code> (top 200), else the gem model's top 20 in <code>models/recommendations/</code></td>
 </tr>
 <tr>
-<td><code>rank</code></td>
-<td>taste numbers per player and game</td>
-</tr>
-<tr>
-<td><code>reg_param</code></td>
-<td>keeps the numbers small so a few games don't dominate</td>
-</tr>
-<tr>
-<td><code>alpha</code></td>
-<td>how much a played game outweighs a blank (confidence = 1 + alpha x rating)</td>
-</tr>
-<tr>
-<td><code>negative</code></td>
-<td>0 = ignore unplayed games and negative reviews; &gt; 0 = count them as weak "no"</td>
+<td><code>global_popularity</code></td>
+<td>every player, cold and empty libraries included</td>
+<td>the most-played priced games of each popularity band</td>
 </tr>
 </tbody>
 </table>
-<p>If Spark runs out of memory on the full run, set <code>"driver_memory": "4g"</code> (or
-more) in <code>config/local.json</code>.</p>
+<ul>
+<li><strong>Anchor:</strong> the best-ranked <code>can_anchor</code> game (popular band, priced).</li>
+<li><strong>Lesser-known picks:</strong> the best-ranked <code>mid</code> / <code>niche</code> games that still fit.</li>
+<li><strong>Budget:</strong> 25th-75th percentile of the list prices of the paid games the
+player owns, x 4 games; players with fewer than 3 paid games get the band
+over all players. If nothing fits, the band is widened up to 2x and the
+bundle is flagged <code>budget_widened</code>.</li>
+<li><strong>Price:</strong> list total less the median discount of real game-only bundles
+of 3-5 games in <code>bundle_data</code>.</li>
+<li><strong>Reasons:</strong> <code>reason_type</code> and <code>because_item_id</code> per game, the same values
+as <code>models/reasons.py</code>.</li>
+</ul>
+<p>Output (inside the run folder, raw user IDs, never committed):
+<code>&lt;run&gt;/models/bundles/</code> (Parquet, one row per bundle game) and
+<code>&lt;run&gt;/models/bundles_summary.json</code> (rules, discount, headline numbers). The
+app export reads the Parquet folder.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell jp-mod-noOutputs" id="cell-id=df3e36f2">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell jp-mod-noOutputs" id="cell-id=6db26a4a">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7864,30 +7864,28 @@ more) in <code>config/local.json</code>.</p>
 <span class="k">if</span> <span class="nb">str</span><span class="p">(</span><span class="n">ROOT</span><span class="p">)</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">sys</span><span class="o">.</span><span class="n">path</span><span class="p">:</span>
     <span class="n">sys</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">ROOT</span><span class="p">))</span>
 
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">pyspark.sql</span><span class="w"> </span><span class="kn">import</span> <span class="n">functions</span> <span class="k">as</span> <span class="n">F</span>
 
-<span class="kn">from</span><span class="w"> </span><span class="nn">cleaning.common</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_run</span><span class="p">,</span> <span class="n">load_config</span><span class="p">,</span> <span class="n">start_spark</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">evaluation</span><span class="w"> </span><span class="kn">import</span> <span class="n">harness</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">models</span><span class="w"> </span><span class="kn">import</span> <span class="n">als</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">cleaning.common</span><span class="w"> </span><span class="kn">import</span> <span class="n">find_run</span><span class="p">,</span> <span class="n">load_config</span><span class="p">,</span> <span class="n">source_path</span><span class="p">,</span> <span class="n">source_records</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">models</span><span class="w"> </span><span class="kn">import</span> <span class="n">als</span><span class="p">,</span> <span class="n">bundles</span><span class="p">,</span> <span class="n">reasons</span>
 </pre></div>
 </div>
 </div>
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=2a9691c1">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=8d974d93">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="1.-Load-the-frozen-run">1. Load the frozen run<a class="anchor-link" href="#1.-Load-the-frozen-run">¶</a></h2><p>Same run, split and K as <code>evaluation/01_popularity_baselines</code>. Ratings come
-from <code>features/preference_signals</code> (training-visible only).</p>
+<h2 id="1.-Load-the-run">1. Load the run<a class="anchor-link" href="#1.-Load-the-run">¶</a></h2>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=bd56b5e6">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=30c4eed9">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7897,14 +7895,23 @@ from <code>features/preference_signals</code> (training-visible only).</p>
 <div class="cm-editor cm-s-jupyter">
 <div class="highlight hl-ipython3"><pre><span></span><span class="n">config</span> <span class="o">=</span> <span class="n">load_config</span><span class="p">(</span><span class="n">ROOT</span><span class="p">)</span>
 <span class="n">run_id</span><span class="p">,</span> <span class="n">run_dir</span> <span class="o">=</span> <span class="n">find_run</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">after</span><span class="o">=</span><span class="s1">'03_user_cleaning'</span><span class="p">)</span>
-<span class="n">split</span><span class="p">,</span> <span class="n">ks</span> <span class="o">=</span> <span class="n">config</span><span class="p">[</span><span class="s1">'eval_split'</span><span class="p">],</span> <span class="n">config</span><span class="p">[</span><span class="s1">'eval_k'</span><span class="p">]</span>
-<span class="nb">print</span><span class="p">(</span><span class="s1">'Run:'</span><span class="p">,</span> <span class="n">run_id</span><span class="p">,</span> <span class="s1">'| split:'</span><span class="p">,</span> <span class="n">split</span><span class="p">,</span> <span class="s1">'| K:'</span><span class="p">,</span> <span class="n">ks</span><span class="p">)</span>
-<span class="n">spark</span> <span class="o">=</span> <span class="n">start_spark</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="s1">'SteamALS'</span><span class="p">)</span>
-<span class="n">tables</span> <span class="o">=</span> <span class="n">harness</span><span class="o">.</span><span class="n">load_run</span><span class="p">(</span><span class="n">spark</span><span class="p">,</span> <span class="n">run_dir</span><span class="p">)</span>
-<span class="n">preferences</span> <span class="o">=</span> <span class="n">spark</span><span class="o">.</span><span class="n">read</span><span class="o">.</span><span class="n">parquet</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">run_dir</span> <span class="o">/</span> <span class="s1">'features/preference_signals'</span><span class="p">))</span>
-<span class="n">popularity</span> <span class="o">=</span> <span class="n">harness</span><span class="o">.</span><span class="n">item_popularity</span><span class="p">(</span><span class="n">tables</span><span class="p">[</span><span class="s1">'train'</span><span class="p">],</span> <span class="n">tables</span><span class="p">[</span><span class="s1">'groups'</span><span class="p">])</span><span class="o">.</span><span class="n">cache</span><span class="p">()</span>
-<span class="n">users</span> <span class="o">=</span> <span class="n">tables</span><span class="p">[</span><span class="s1">'targets'</span><span class="p">]</span><span class="o">.</span><span class="n">filter</span><span class="p">(</span><span class="n">F</span><span class="o">.</span><span class="n">col</span><span class="p">(</span><span class="s1">'split'</span><span class="p">)</span> <span class="o">==</span> <span class="n">split</span><span class="p">)</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="s1">'user_id'</span><span class="p">)</span><span class="o">.</span><span class="n">distinct</span><span class="p">()</span><span class="o">.</span><span class="n">cache</span><span class="p">()</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s1">'Players: </span><span class="si">{</span><span class="n">users</span><span class="o">.</span><span class="n">count</span><span class="p">()</span><span class="si">:</span><span class="s1">,</span><span class="si">}</span><span class="s1"> | recommendable games: </span><span class="si">{</span><span class="n">popularity</span><span class="o">.</span><span class="n">count</span><span class="p">()</span><span class="si">:</span><span class="s1">,</span><span class="si">}</span><span class="s1">'</span><span class="p">)</span>
+<span class="n">models_dir</span> <span class="o">=</span> <span class="n">run_dir</span> <span class="o">/</span> <span class="s1">'models'</span>
+<span class="n">read</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">path</span><span class="p">,</span> <span class="o">**</span><span class="n">kw</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">read_parquet</span><span class="p">(</span><span class="n">run_dir</span> <span class="o">/</span> <span class="n">path</span><span class="p">,</span> <span class="o">**</span><span class="n">kw</span><span class="p">)</span>
+<span class="n">lesser_below</span> <span class="o">=</span> <span class="n">config</span><span class="p">[</span><span class="s1">'popularity_band_edges'</span><span class="p">][</span><span class="mi">1</span><span class="p">]</span>
+
+<span class="n">players</span> <span class="o">=</span> <span class="n">read</span><span class="p">(</span><span class="s1">'features/user_tiers'</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">])[</span><span class="s1">'user_id'</span><span class="p">]</span><span class="o">.</span><span class="n">drop_duplicates</span><span class="p">()</span>
+<span class="n">owned</span> <span class="o">=</span> <span class="n">read</span><span class="p">(</span><span class="s1">'features/game_interactions_full'</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">])</span><span class="o">.</span><span class="n">drop_duplicates</span><span class="p">()</span>
+<span class="n">games</span> <span class="o">=</span> <span class="n">read</span><span class="p">(</span><span class="s1">'features/game_popularity'</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s1">'item_id'</span><span class="p">,</span> <span class="s1">'name'</span><span class="p">,</span> <span class="s1">'train_players'</span><span class="p">,</span> <span class="s1">'train_owners'</span><span class="p">,</span>
+                                                  <span class="s1">'popularity_band'</span><span class="p">,</span> <span class="s1">'can_bundle'</span><span class="p">,</span> <span class="s1">'can_anchor'</span><span class="p">,</span> <span class="s1">'list_price'</span><span class="p">])</span>
+<span class="n">gem_params</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">((</span><span class="n">models_dir</span> <span class="o">/</span> <span class="s1">'als_gem'</span> <span class="o">/</span> <span class="s1">'params.json'</span><span class="p">)</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s1">'utf-8'</span><span class="p">))</span>
+<span class="n">GEM_MODEL</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">als</span><span class="o">.</span><span class="n">model_name</span><span class="p">(</span><span class="n">gem_params</span><span class="p">)</span><span class="si">}</span><span class="s2">_gem</span><span class="si">{</span><span class="n">gem_params</span><span class="p">[</span><span class="s1">'gem_strength'</span><span class="p">]</span><span class="si">:</span><span class="s2">g</span><span class="si">}</span><span class="s2">"</span>
+<span class="n">POP_MODEL</span> <span class="o">=</span> <span class="s1">'global_popularity'</span>
+<span class="n">chosen</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">((</span><span class="n">models_dir</span> <span class="o">/</span> <span class="s1">'chosen_models.json'</span><span class="p">)</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s1">'utf-8'</span><span class="p">))</span>
+<span class="n">offered</span> <span class="o">=</span> <span class="p">[</span><span class="n">m</span><span class="p">[</span><span class="s1">'model'</span><span class="p">]</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">chosen</span><span class="p">[</span><span class="s1">'models'</span><span class="p">]]</span>
+<span class="n">missing</span> <span class="o">=</span> <span class="p">[</span><span class="n">m</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="p">(</span><span class="n">GEM_MODEL</span><span class="p">,</span> <span class="n">POP_MODEL</span><span class="p">)</span> <span class="k">if</span> <span class="n">m</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">offered</span><span class="p">]</span>
+<span class="k">if</span> <span class="n">missing</span><span class="p">:</span>
+    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s1">'Not in chosen_models.json: </span><span class="si">{</span><span class="n">missing</span><span class="si">}</span><span class="s1">; run models/05_recommendations first'</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s1">'Run:'</span><span class="p">,</span> <span class="n">run_id</span><span class="p">,</span> <span class="s1">'| players:'</span><span class="p">,</span> <span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">players</span><span class="p">)</span><span class="si">:</span><span class="s1">,</span><span class="si">}</span><span class="s1">'</span><span class="p">,</span> <span class="s1">'| models:'</span><span class="p">,</span> <span class="n">GEM_MODEL</span><span class="p">,</span> <span class="n">POP_MODEL</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -7917,28 +7924,25 @@ from <code>features/preference_signals</code> (training-visible only).</p>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>Run: 20261205T005712Z_d4e4107d | split: validation | K: [10, 20, 50]
-Players: 59,356 | recommendable games: 11,790
+<pre>Run: 20261205T005712Z_d4e4107d | players: 87,626 | models: als_preference_weight_r64_a20_gem4 global_popularity
 </pre>
 </div>
 </div>
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=f9b4d820">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=4cfc0e03">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="2.-What-goes-into-the-table">2. What goes into the table<a class="anchor-link" href="#2.-What-goes-into-the-table">¶</a></h2><p>One row per (player, game) with a positive rating. <code>preference_weight</code> keeps
-every played game (low evidence still gets 0.15); <code>log_hours</code> grows with
-playtime, so long games weigh more. Owned-but-unplayed games are left out
-unless a run sets <code>negative</code>.</p>
+<h2 id="2.-Discount-from-real-bundles">2. Discount from real bundles<a class="anchor-link" href="#2.-Discount-from-real-bundles">¶</a></h2><p>Only bundles whose every item is a game (no DLC, soundtracks or videos) and
+that hold 3-5 items, the sizes we build.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=516c5dd3">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=c4d86cc6">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7946,11 +7950,14 @@ unless a run sets <code>negative</code>.</p>
 <div class="jp-InputPrompt jp-InputArea-prompt">In [3]:</div>
 <div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
 <div class="cm-editor cm-s-jupyter">
-<div class="highlight hl-ipython3"><pre><span></span><span class="k">for</span> <span class="n">option</span> <span class="ow">in</span> <span class="n">als</span><span class="o">.</span><span class="n">RATING_OPTIONS</span><span class="p">:</span>
-    <span class="n">r</span> <span class="o">=</span> <span class="n">als</span><span class="o">.</span><span class="n">als_ratings</span><span class="p">(</span><span class="n">preferences</span><span class="p">,</span> <span class="n">option</span><span class="p">)</span>
-    <span class="nb">print</span><span class="p">(</span><span class="n">option</span><span class="p">,</span> <span class="n">r</span><span class="o">.</span><span class="n">agg</span><span class="p">(</span><span class="n">F</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="s1">'*'</span><span class="p">)</span><span class="o">.</span><span class="n">alias</span><span class="p">(</span><span class="s1">'rows'</span><span class="p">),</span> <span class="n">F</span><span class="o">.</span><span class="n">countDistinct</span><span class="p">(</span><span class="s1">'user_id'</span><span class="p">)</span><span class="o">.</span><span class="n">alias</span><span class="p">(</span><span class="s1">'players'</span><span class="p">),</span>
-                        <span class="n">F</span><span class="o">.</span><span class="n">countDistinct</span><span class="p">(</span><span class="s1">'item_id'</span><span class="p">)</span><span class="o">.</span><span class="n">alias</span><span class="p">(</span><span class="s1">'games'</span><span class="p">),</span>
-                        <span class="n">F</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">F</span><span class="o">.</span><span class="n">avg</span><span class="p">(</span><span class="s1">'rating'</span><span class="p">),</span> <span class="mi">3</span><span class="p">)</span><span class="o">.</span><span class="n">alias</span><span class="p">(</span><span class="s1">'mean_rating'</span><span class="p">))</span><span class="o">.</span><span class="n">first</span><span class="p">()</span><span class="o">.</span><span class="n">asDict</span><span class="p">())</span>
+<div class="highlight hl-ipython3"><pre><span></span><span class="n">roles</span> <span class="o">=</span> <span class="n">read</span><span class="p">(</span><span class="s1">'games/item_catalog'</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s1">'item_id'</span><span class="p">,</span> <span class="s1">'role'</span><span class="p">])</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s1">'item_id'</span><span class="p">)[</span><span class="s1">'role'</span><span class="p">]</span><span class="o">.</span><span class="n">to_dict</span><span class="p">()</span>
+<span class="n">stats</span> <span class="o">=</span> <span class="p">{}</span>
+<span class="n">records</span> <span class="o">=</span> <span class="p">(</span><span class="n">row</span> <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">source_records</span><span class="p">(</span><span class="n">source_path</span><span class="p">(</span><span class="n">config</span><span class="p">[</span><span class="s1">'raw_dir'</span><span class="p">],</span> <span class="s1">'bundle_data.json'</span><span class="p">),</span> <span class="n">config</span><span class="p">,</span>
+                                            <span class="k">lambda</span> <span class="o">*</span><span class="n">args</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="n">stats</span><span class="p">))</span>
+<span class="n">discount_info</span> <span class="o">=</span> <span class="n">bundles</span><span class="o">.</span><span class="n">real_bundle_discounts</span><span class="p">(</span><span class="n">records</span><span class="p">,</span> <span class="n">roles</span><span class="p">)</span>
+<span class="n">DISCOUNT</span> <span class="o">=</span> <span class="n">discount_info</span><span class="p">[</span><span class="s1">'discount'</span><span class="p">]</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Discount </span><span class="si">{</span><span class="n">DISCOUNT</span><span class="si">:</span><span class="s2">.1%</span><span class="si">}</span><span class="s2"> = median of </span><span class="si">{</span><span class="n">discount_info</span><span class="p">[</span><span class="s1">'bundles_used'</span><span class="p">]</span><span class="si">}</span><span class="s2"> game-only bundles "</span>
+      <span class="sa">f</span><span class="s2">"(of </span><span class="si">{</span><span class="n">discount_info</span><span class="p">[</span><span class="s1">'bundles_read'</span><span class="p">]</span><span class="si">}</span><span class="s2"> read); by size: </span><span class="si">{</span><span class="n">discount_info</span><span class="p">[</span><span class="s1">'by_size'</span><span class="p">]</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -7963,26 +7970,24 @@ unless a run sets <code>negative</code>.</p>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>preference_weight {'rows': 3055776, 'players': 68251, 'games': 9685, 'mean_rating': 0.347}
-log_hours {'rows': 3060419, 'players': 68253, 'games': 9689, 'mean_rating': 1.788}
+<pre>Discount 25.0% = median of 126 game-only bundles (of 615 read); by size: {3: {'bundles': 55, 'median': 0.2501}, 4: {'bundles': 44, 'median': 0.2007}, 5: {'bundles': 27, 'median': 0.3003}}
 </pre>
 </div>
 </div>
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=07d1d1ec">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=52fdd10b">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="3.-Choose-the-runs">3. Choose the runs<a class="anchor-link" href="#3.-Choose-the-runs">¶</a></h2><p>Start with one run to get a first number. On Monday, uncomment the grid:
-both rating options with several alphas, keep the best, then try <code>negative</code>.</p>
+<h2 id="3.-Budget-bands">3. Budget bands<a class="anchor-link" href="#3.-Budget-bands">¶</a></h2>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell jp-mod-noOutputs" id="cell-id=095f83f7">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=3ebff8d1">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -7990,32 +7995,51 @@ both rating options with several alphas, keep the best, then try <code>negative<
 <div class="jp-InputPrompt jp-InputArea-prompt">In [4]:</div>
 <div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
 <div class="cm-editor cm-s-jupyter">
-<div class="highlight hl-ipython3"><pre><span></span><span class="n">RUNS</span> <span class="o">=</span> <span class="p">[</span>
-    <span class="nb">dict</span><span class="p">(</span><span class="n">option</span><span class="o">=</span><span class="s1">'preference_weight'</span><span class="p">,</span> <span class="n">rank</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">reg_param</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span> <span class="n">negative</span><span class="o">=</span><span class="mf">0.0</span><span class="p">),</span>
-<span class="p">]</span>
-<span class="n">RUNS</span> <span class="o">=</span> <span class="p">[</span><span class="nb">dict</span><span class="p">(</span><span class="n">option</span><span class="o">=</span><span class="n">o</span><span class="p">,</span> <span class="n">rank</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">reg_param</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="n">a</span><span class="p">,</span> <span class="n">negative</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
-        <span class="k">for</span> <span class="n">o</span> <span class="ow">in</span> <span class="n">als</span><span class="o">.</span><span class="n">RATING_OPTIONS</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="p">[</span><span class="mi">5</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="mi">40</span><span class="p">]]</span>
-<span class="c1"># RUNS = [dict(option='preference_weight', rank=64, reg_param=0.05, alpha=10, negative=n) for n in [0.0, 0.5]]</span>
-<span class="n">MAX_ITER</span> <span class="o">=</span> <span class="mi">10</span>
+<div class="highlight hl-ipython3"><pre><span></span><span class="n">owned_prices</span> <span class="o">=</span> <span class="n">owned</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">games</span><span class="p">[[</span><span class="s1">'item_id'</span><span class="p">,</span> <span class="s1">'list_price'</span><span class="p">]],</span> <span class="n">on</span><span class="o">=</span><span class="s1">'item_id'</span><span class="p">,</span> <span class="n">how</span><span class="o">=</span><span class="s1">'left'</span><span class="p">)</span>
+<span class="n">budgets</span> <span class="o">=</span> <span class="n">bundles</span><span class="o">.</span><span class="n">budget_bands</span><span class="p">(</span><span class="n">players</span><span class="p">,</span> <span class="n">owned_prices</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">budgets</span><span class="p">[</span><span class="s1">'budget_source'</span><span class="p">]</span><span class="o">.</span><span class="n">value_counts</span><span class="p">()</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">budgets</span><span class="p">[[</span><span class="s1">'budget_low'</span><span class="p">,</span> <span class="s1">'budget_high'</span><span class="p">]]</span><span class="o">.</span><span class="n">describe</span><span class="p">()</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
 </pre></div>
 </div>
 </div>
 </div>
 </div>
+<div class="jp-Cell-outputWrapper">
+<div class="jp-Collapser jp-OutputCollapser jp-Cell-outputCollapser">
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=093d3f48">
+<div class="jp-OutputArea jp-Cell-outputArea">
+<div class="jp-OutputArea-child">
+<div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
+<div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
+<pre>budget_source
+own_library    58935
+all_players    28691
+       budget_low  budget_high
+count     87626.0      87626.0
+mean         39.9         80.8
+std          11.2         23.2
+min           3.0          6.0
+25%          39.0         80.0
+50%          39.0         80.0
+75%          39.0         80.0
+max         443.0       1594.0
+</pre>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=ffea8b0f">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="4.-Train,-recommend,-score">4. Train, recommend, score<a class="anchor-link" href="#4.-Train,-recommend,-score">¶</a></h2><p>For each run: train ALS on all training ratings, take each evaluated player's
-top K recommendable games they don't own, and score the lists with the
-harness. Each result is saved to <code>&lt;run&gt;/evaluation/&lt;model&gt;__&lt;split&gt;.json</code>.</p>
+<h2 id="4.-Build-the-bundles">4. Build the bundles<a class="anchor-link" href="#4.-Build-the-bundles">¶</a></h2><p>About a minute or two on the full run.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=f5dba372">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=e56667a7">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -8023,24 +8047,22 @@ harness. Each result is saved to <code>&lt;run&gt;/evaluation/&lt;model&gt;__&lt
 <div class="jp-InputPrompt jp-InputArea-prompt">In [5]:</div>
 <div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
 <div class="cm-editor cm-s-jupyter">
-<div class="highlight hl-ipython3"><pre><span></span><span class="n">max_k</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">ks</span><span class="p">)</span>
-<span class="n">results</span><span class="p">,</span> <span class="n">models</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">{}</span>
-<span class="k">for</span> <span class="n">run</span> <span class="ow">in</span> <span class="n">RUNS</span><span class="p">:</span>
-    <span class="n">name</span> <span class="o">=</span> <span class="n">als</span><span class="o">.</span><span class="n">model_name</span><span class="p">(</span><span class="n">run</span><span class="p">)</span>
-    <span class="n">started</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
-    <span class="n">ratings</span> <span class="o">=</span> <span class="n">als</span><span class="o">.</span><span class="n">als_ratings</span><span class="p">(</span><span class="n">preferences</span><span class="p">,</span> <span class="n">run</span><span class="p">[</span><span class="s1">'option'</span><span class="p">],</span> <span class="n">run</span><span class="p">[</span><span class="s1">'negative'</span><span class="p">])</span>
-    <span class="n">fm</span> <span class="o">=</span> <span class="n">als</span><span class="o">.</span><span class="n">fit_als</span><span class="p">(</span><span class="n">ratings</span><span class="p">,</span> <span class="n">rank</span><span class="o">=</span><span class="n">run</span><span class="p">[</span><span class="s1">'rank'</span><span class="p">],</span> <span class="n">reg_param</span><span class="o">=</span><span class="n">run</span><span class="p">[</span><span class="s1">'reg_param'</span><span class="p">],</span> <span class="n">alpha</span><span class="o">=</span><span class="n">run</span><span class="p">[</span><span class="s1">'alpha'</span><span class="p">],</span> <span class="n">max_iter</span><span class="o">=</span><span class="n">MAX_ITER</span><span class="p">)</span>
-    <span class="n">fm</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">run</span><span class="p">)</span>
-    <span class="n">recs</span> <span class="o">=</span> <span class="n">als</span><span class="o">.</span><span class="n">recommend</span><span class="p">(</span><span class="n">fm</span><span class="p">,</span> <span class="n">users</span><span class="p">,</span> <span class="n">popularity</span><span class="p">,</span> <span class="n">tables</span><span class="p">[</span><span class="s1">'train'</span><span class="p">],</span> <span class="n">max_k</span><span class="p">,</span>
-                         <span class="n">work_dir</span><span class="o">=</span><span class="n">run_dir</span> <span class="o">/</span> <span class="s1">'models'</span> <span class="o">/</span> <span class="s1">'_work'</span> <span class="o">/</span> <span class="n">name</span><span class="p">)</span><span class="o">.</span><span class="n">cache</span><span class="p">()</span>
-    <span class="n">result</span> <span class="o">=</span> <span class="n">harness</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span><span class="n">recs</span><span class="p">,</span> <span class="n">tables</span><span class="p">,</span> <span class="n">popularity</span><span class="p">,</span> <span class="n">split</span><span class="p">,</span> <span class="n">ks</span><span class="p">,</span> <span class="n">config</span><span class="p">[</span><span class="s1">'popularity_band_edges'</span><span class="p">],</span> <span class="n">name</span><span class="p">)</span>
-    <span class="n">result</span><span class="p">[</span><span class="s1">'params'</span><span class="p">]</span> <span class="o">=</span> <span class="n">fm</span><span class="o">.</span><span class="n">params</span>
-    <span class="n">harness</span><span class="o">.</span><span class="n">save_result</span><span class="p">(</span><span class="n">run_dir</span><span class="p">,</span> <span class="n">result</span><span class="p">)</span>
-    <span class="n">overall</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="n">m</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">result</span><span class="p">[</span><span class="s1">'metrics'</span><span class="p">]</span> <span class="k">if</span> <span class="n">m</span><span class="p">[</span><span class="s1">'players'</span><span class="p">]</span> <span class="o">==</span> <span class="s1">'all players'</span> <span class="ow">and</span> <span class="n">m</span><span class="p">[</span><span class="s1">'answer_set'</span><span class="p">]</span> <span class="o">==</span> <span class="s1">'all'</span><span class="p">)</span>
-    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: hit@20 </span><span class="si">{</span><span class="n">overall</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'hit@20'</span><span class="p">)</span><span class="si">}</span><span class="s2"> | trained in </span><span class="si">{</span><span class="n">fm</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="s1">'train_seconds'</span><span class="p">]</span><span class="si">}</span><span class="s2">s "</span>
-          <span class="sa">f</span><span class="s2">"| total </span><span class="si">{</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">started</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2">s"</span><span class="p">)</span>
-    <span class="n">results</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">result</span><span class="p">)</span>
-    <span class="n">models</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">fm</span><span class="p">,</span> <span class="n">recs</span><span class="p">)</span>
+<div class="highlight hl-ipython3"><pre><span></span><span class="n">started</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+<span class="n">cand_cols</span> <span class="o">=</span> <span class="p">[</span><span class="s1">'user_id'</span><span class="p">,</span> <span class="s1">'rank'</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">,</span> <span class="s1">'list_price'</span><span class="p">,</span> <span class="s1">'can_anchor'</span><span class="p">,</span> <span class="s1">'popularity_band'</span><span class="p">]</span>
+<span class="n">deep</span> <span class="o">=</span> <span class="n">read</span><span class="p">(</span><span class="s1">'models/als_gem/bundle_candidates'</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="n">cand_cols</span><span class="p">)</span>
+<span class="n">recs</span> <span class="o">=</span> <span class="n">read</span><span class="p">(</span><span class="s1">'models/recommendations'</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">,</span> <span class="s1">'model'</span><span class="p">,</span> <span class="s1">'rank'</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">])</span>
+<span class="n">top</span> <span class="o">=</span> <span class="n">recs</span><span class="p">[(</span><span class="n">recs</span><span class="p">[</span><span class="s1">'model'</span><span class="p">]</span> <span class="o">==</span> <span class="n">GEM_MODEL</span><span class="p">)</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">recs</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">]</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">deep</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">]))]</span>
+<span class="n">top</span> <span class="o">=</span> <span class="n">top</span><span class="o">.</span><span class="n">drop</span><span class="p">(</span><span class="n">columns</span><span class="o">=</span><span class="s1">'model'</span><span class="p">)</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">games</span><span class="p">[[</span><span class="s1">'item_id'</span><span class="p">,</span> <span class="s1">'list_price'</span><span class="p">,</span> <span class="s1">'can_anchor'</span><span class="p">,</span> <span class="s1">'popularity_band'</span><span class="p">]],</span>
+                                      <span class="n">on</span><span class="o">=</span><span class="s1">'item_id'</span><span class="p">,</span> <span class="n">how</span><span class="o">=</span><span class="s1">'inner'</span><span class="p">)</span>
+<span class="n">gem_candidates</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">concat</span><span class="p">([</span><span class="n">deep</span><span class="p">,</span> <span class="n">top</span><span class="p">[</span><span class="n">cand_cols</span><span class="p">]],</span> <span class="n">ignore_index</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">gem_candidates</span> <span class="o">=</span> <span class="n">gem_candidates</span><span class="p">[</span><span class="n">gem_candidates</span><span class="p">[</span><span class="s1">'item_id'</span><span class="p">]</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">games</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">games</span><span class="p">[</span><span class="s1">'can_bundle'</span><span class="p">],</span> <span class="s1">'item_id'</span><span class="p">]))]</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">GEM_MODEL</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">deep</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">]</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> players with 200 candidates, "</span>
+      <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">top</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">]</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> more with the top 20"</span><span class="p">)</span>
+<span class="n">rows</span> <span class="o">=</span> <span class="n">bundles</span><span class="o">.</span><span class="n">bundles_from_lists</span><span class="p">(</span><span class="n">gem_candidates</span><span class="p">,</span> <span class="n">budgets</span><span class="p">,</span> <span class="n">GEM_MODEL</span><span class="p">,</span> <span class="n">DISCOUNT</span><span class="p">)</span>
+<span class="n">rows</span> <span class="o">+=</span> <span class="n">bundles</span><span class="o">.</span><span class="n">bundles_from_shared_list</span><span class="p">(</span><span class="n">bundles</span><span class="o">.</span><span class="n">shared_candidates</span><span class="p">(</span><span class="n">games</span><span class="p">),</span> <span class="n">players</span><span class="p">,</span> <span class="n">owned</span><span class="p">,</span> <span class="n">budgets</span><span class="p">,</span>
+                                         <span class="n">POP_MODEL</span><span class="p">,</span> <span class="n">DISCOUNT</span><span class="p">)</span>
+<span class="n">out</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">rows</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">out</span><span class="p">)</span><span class="si">:</span><span class="s1">,</span><span class="si">}</span><span class="s1"> rows | </span><span class="si">{</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">started</span><span class="si">:</span><span class="s1">.0f</span><span class="si">}</span><span class="s1">s'</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -8053,34 +8075,32 @@ harness. Each result is saved to <code>&lt;run&gt;/evaluation/&lt;model&gt;__&lt
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>als_preference_weight_r64_a5: hit@20 0.3707460071433385 | trained in 92.4s | total 125s
-als_preference_weight_r64_a10: hit@20 0.3789675854168071 | trained in 89.4s | total 116s
-als_preference_weight_r64_a20: hit@20 0.379590942785902 | trained in 89.2s | total 116s
-als_preference_weight_r64_a40: hit@20 0.3767605633802817 | trained in 90.6s | total 119s
-als_log_hours_r64_a5: hit@20 0.34353730035716695 | trained in 89.6s | total 117s
-als_log_hours_r64_a10: hit@20 0.3526181009501988 | trained in 90.9s | total 118s
-als_log_hours_r64_a20: hit@20 0.3459633398476986 | trained in 88.2s | total 113s
-als_log_hours_r64_a40: hit@20 0.3198328728350967 | trained in 87.4s | total 112s
+<pre>als_preference_weight_r64_a20_gem4: 59,356 players with 200 candidates, 8,895 more with the top 20
+1,985,210 rows | 220s
 </pre>
 </div>
 </div>
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=70948635">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=907c8259">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="5.-Compare-with-the-baselines">5. Compare with the baselines<a class="anchor-link" href="#5.-Compare-with-the-baselines">¶</a></h2><p>Hit rate and NDCG at the middle K for every answer set and player group,
-next to the popularity baselines saved by <code>evaluation/01</code>. Then coverage,
-the share of popular / mid / niche games (<code>popularity_band_edges</code>) and
-novelty: popularity recommends almost nothing beyond the hits.</p>
+<h2 id="5.-Reasons">5. Reasons<a class="anchor-link" href="#5.-Reasons">¶</a></h2><ul>
+<li>gem model: <code>hidden_gem</code> below the popular band, else <code>similar_players</code>
+(as on the Recommendations page), with the liked game closest in ALS as
+<code>because_item_id</code>;</li>
+<li>popularity: <code>popular</code>.</li>
+</ul>
+<p><code>bundle_reason</code> (one line per bundle from an FP-Growth co-play rule) is left
+empty here and filled by <code>08_bundle_rules</code>.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=29a8856b">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=388aab79">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -8088,15 +8108,24 @@ novelty: popularity recommends almost nothing beyond the hits.</p>
 <div class="jp-InputPrompt jp-InputArea-prompt">In [6]:</div>
 <div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
 <div class="cm-editor cm-s-jupyter">
-<div class="highlight hl-ipython3"><pre><span></span><span class="n">k</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">ks</span><span class="p">)[</span><span class="nb">len</span><span class="p">(</span><span class="n">ks</span><span class="p">)</span> <span class="o">//</span> <span class="mi">2</span><span class="p">]</span>
-<span class="n">baselines</span> <span class="o">=</span> <span class="p">[</span><span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">((</span><span class="n">run_dir</span> <span class="o">/</span> <span class="s1">'evaluation'</span> <span class="o">/</span> <span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="n">m</span><span class="si">}</span><span class="s1">__</span><span class="si">{</span><span class="n">split</span><span class="si">}</span><span class="s1">.json'</span><span class="p">)</span><span class="o">.</span><span class="n">read_text</span><span class="p">())</span>
-             <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="p">[</span><span class="s1">'global_popularity'</span><span class="p">,</span> <span class="s1">'genre_popularity'</span><span class="p">]</span>
-             <span class="k">if</span> <span class="p">(</span><span class="n">run_dir</span> <span class="o">/</span> <span class="s1">'evaluation'</span> <span class="o">/</span> <span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="n">m</span><span class="si">}</span><span class="s1">__</span><span class="si">{</span><span class="n">split</span><span class="si">}</span><span class="s1">.json'</span><span class="p">)</span><span class="o">.</span><span class="n">exists</span><span class="p">()]</span>
-<span class="n">table</span> <span class="o">=</span> <span class="n">harness</span><span class="o">.</span><span class="n">metrics_table</span><span class="p">(</span><span class="n">baselines</span> <span class="o">+</span> <span class="n">results</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span>
-<span class="n">pd</span><span class="o">.</span><span class="n">set_option</span><span class="p">(</span><span class="s1">'display.width'</span><span class="p">,</span> <span class="mi">200</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">table</span><span class="p">[</span><span class="n">table</span><span class="p">[</span><span class="s1">'answer_set'</span><span class="p">]</span><span class="o">.</span><span class="n">isin</span><span class="p">([</span><span class="s1">'all'</span><span class="p">,</span> <span class="s1">'strong'</span><span class="p">])]</span>
-      <span class="o">.</span><span class="n">pivot_table</span><span class="p">(</span><span class="n">index</span><span class="o">=</span><span class="p">[</span><span class="s1">'answer_set'</span><span class="p">,</span> <span class="s1">'players'</span><span class="p">],</span> <span class="n">columns</span><span class="o">=</span><span class="s1">'model'</span><span class="p">,</span> <span class="n">values</span><span class="o">=</span><span class="sa">f</span><span class="s1">'hit@</span><span class="si">{</span><span class="n">k</span><span class="si">}</span><span class="s1">'</span><span class="p">)</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">({</span><span class="n">r</span><span class="p">[</span><span class="s1">'model'</span><span class="p">]:</span> <span class="n">r</span><span class="p">[</span><span class="s1">'beyond_accuracy'</span><span class="p">][</span><span class="sa">f</span><span class="s1">'@</span><span class="si">{</span><span class="n">k</span><span class="si">}</span><span class="s1">'</span><span class="p">]</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">baselines</span> <span class="o">+</span> <span class="n">results</span><span class="p">},</span> <span class="n">indent</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span>
+<div class="highlight hl-ipython3"><pre><span></span><span class="n">started</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+<span class="n">train_players</span> <span class="o">=</span> <span class="n">games</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s1">'item_id'</span><span class="p">)[</span><span class="s1">'train_players'</span><span class="p">]</span>
+<span class="n">is_gem</span> <span class="o">=</span> <span class="n">out</span><span class="p">[</span><span class="s1">'model'</span><span class="p">]</span> <span class="o">==</span> <span class="n">GEM_MODEL</span>
+<span class="n">out</span><span class="p">[</span><span class="s1">'reason_type'</span><span class="p">]</span> <span class="o">=</span> <span class="s1">'popular'</span>
+<span class="n">out</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">is_gem</span><span class="p">,</span> <span class="s1">'reason_type'</span><span class="p">]</span> <span class="o">=</span> <span class="n">reasons</span><span class="o">.</span><span class="n">als_reasons</span><span class="p">(</span><span class="n">out</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">is_gem</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">],</span> <span class="n">train_players</span><span class="p">,</span> <span class="n">lesser_below</span><span class="p">)</span>
+<span class="n">fm</span> <span class="o">=</span> <span class="n">als</span><span class="o">.</span><span class="n">load_model</span><span class="p">(</span><span class="kc">None</span><span class="p">,</span> <span class="n">models_dir</span> <span class="o">/</span> <span class="s1">'als'</span><span class="p">)</span>
+<span class="n">prefs</span> <span class="o">=</span> <span class="n">read</span><span class="p">(</span><span class="s1">'features/preference_signals'</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">,</span> <span class="s1">'preference_weight'</span><span class="p">,</span> <span class="s1">'playtime_min'</span><span class="p">])</span>
+<span class="n">liked</span> <span class="o">=</span> <span class="p">(</span><span class="n">prefs</span><span class="p">[</span><span class="n">prefs</span><span class="p">[</span><span class="s1">'preference_weight'</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">]</span> <span class="k">if</span> <span class="n">fm</span><span class="o">.</span><span class="n">params</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'option'</span><span class="p">,</span> <span class="s1">'preference_weight'</span><span class="p">)</span> <span class="o">==</span> <span class="s1">'preference_weight'</span>
+         <span class="k">else</span> <span class="n">prefs</span><span class="p">[</span><span class="n">prefs</span><span class="p">[</span><span class="s1">'playtime_min'</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">])[[</span><span class="s1">'user_id'</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">]]</span>
+<span class="n">out</span><span class="p">[</span><span class="s1">'because_item_id'</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+<span class="n">out</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">is_gem</span><span class="p">,</span> <span class="s1">'because_item_id'</span><span class="p">]</span> <span class="o">=</span> <span class="n">reasons</span><span class="o">.</span><span class="n">because_items</span><span class="p">(</span><span class="n">fm</span><span class="o">.</span><span class="n">item_ids</span><span class="p">,</span> <span class="n">fm</span><span class="o">.</span><span class="n">item_vecs</span><span class="p">,</span>
+                                                           <span class="n">out</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">is_gem</span><span class="p">,</span> <span class="p">[</span><span class="s1">'user_id'</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">]],</span> <span class="n">liked</span><span class="p">)</span>
+<span class="n">out</span><span class="p">[</span><span class="s1">'bundle_reason'</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+<span class="n">out</span> <span class="o">=</span> <span class="n">out</span><span class="p">[</span><span class="n">bundles</span><span class="o">.</span><span class="n">OUTPUT_COLUMNS</span><span class="p">]</span><span class="o">.</span><span class="n">astype</span><span class="p">({</span><span class="s1">'bundle_rank'</span><span class="p">:</span> <span class="s1">'int64'</span><span class="p">,</span> <span class="s1">'position'</span><span class="p">:</span> <span class="s1">'int64'</span><span class="p">,</span>
+                                          <span class="s1">'budget_widened'</span><span class="p">:</span> <span class="s1">'bool'</span><span class="p">,</span> <span class="s1">'because_item_id'</span><span class="p">:</span> <span class="s1">'object'</span><span class="p">,</span>
+                                          <span class="s1">'bundle_reason'</span><span class="p">:</span> <span class="s1">'string'</span><span class="p">})</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">out</span><span class="o">.</span><span class="n">groupby</span><span class="p">([</span><span class="s1">'model'</span><span class="p">,</span> <span class="s1">'reason_type'</span><span class="p">])</span><span class="o">.</span><span class="n">size</span><span class="p">()</span><span class="o">.</span><span class="n">unstack</span><span class="p">(</span><span class="n">fill_value</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">started</span><span class="si">:</span><span class="s1">.0f</span><span class="si">}</span><span class="s1">s'</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -8109,115 +8138,30 @@ novelty: popularity recommends almost nothing beyond the hits.</p>
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>model                   als_log_hours_r64_a10  als_log_hours_r64_a20  als_log_hours_r64_a40  als_log_hours_r64_a5  als_preference_weight_r64_a10  als_preference_weight_r64_a20  als_preference_weight_r64_a40  als_preference_weight_r64_a5  genre_popularity  global_popularity
-answer_set players                                                                                                                                                                                                                                                               
-all        10-19                       0.4070                 0.4157                 0.4089                0.3842                         0.4248                         0.4351                         0.4394                        0.4040            0.2710             0.3100
-           20+                         0.3252                 0.3104                 0.2744                0.3244                         0.3554                         0.3517                         0.3450                        0.3546            0.2056             0.2308
-           3-9                         0.4127                 0.4249                 0.4206                0.3829                         0.4319                         0.4405                         0.4470                        0.4051            0.2971             0.3567
-           all players                 0.3526                 0.3460                 0.3198                0.3435                         0.3790                         0.3796                         0.3768                        0.3707            0.2309             0.2638
-strong     10-19                       0.4394                 0.4477                 0.4346                0.4275                         0.4650                         0.4764                         0.4775                        0.4440            0.2810             0.3123
-           20+                         0.3991                 0.3746                 0.3263                0.3980                         0.4336                         0.4309                         0.4209                        0.4279            0.2262             0.2518
-           3-9                         0.4367                 0.4450                 0.4347                0.4021                         0.4568                         0.4647                         0.4657                        0.4278            0.2930             0.3362
-           all players                 0.4109                 0.3962                 0.3589                0.4034                         0.4419                         0.4430                         0.4363                        0.4305            0.2444             0.2734
-{
-  "global_popularity": {
-    "catalog_coverage": 0.01636980491942324,
-    "popular_share": 1.0,
-    "mid_share": 0.0,
-    "little_known_share": 0.0,
-    "novelty_bits": 2.1553957743059113
-  },
-  "genre_popularity": {
-    "catalog_coverage": 0.025784563189143343,
-    "popular_share": 0.9997590808005931,
-    "mid_share": 0.00024091919940696813,
-    "little_known_share": 0.0,
-    "novelty_bits": 2.3152368544577575
-  },
-  "als_preference_weight_r64_a5": {
-    "catalog_coverage": 0.11374045801526718,
-    "popular_share": 0.989628681177977,
-    "mid_share": 0.010312352584405958,
-    "little_known_share": 5.89662376170901e-05,
-    "novelty_bits": 3.4440685821218397
-  },
-  "als_preference_weight_r64_a10": {
-    "catalog_coverage": 0.1255301102629347,
-    "popular_share": 0.9838735763865489,
-    "mid_share": 0.01606745737583395,
-    "little_known_share": 5.89662376170901e-05,
-    "novelty_bits": 3.487796384744047
-  },
-  "als_preference_weight_r64_a20": {
-    "catalog_coverage": 0.14342663273960984,
-    "popular_share": 0.9730229462901813,
-    "mid_share": 0.026886919603746885,
-    "little_known_share": 9.013410607183773e-05,
-    "novelty_bits": 3.5136759277190905
-  },
-  "als_preference_weight_r64_a40": {
-    "catalog_coverage": 0.1669211195928753,
-    "popular_share": 0.9611522002830379,
-    "mid_share": 0.03868774850057281,
-    "little_known_share": 0.00016005121638924455,
-    "novelty_bits": 3.482281251222155
-  },
-  "als_log_hours_r64_a5": {
-    "catalog_coverage": 0.13027989821882952,
-    "popular_share": 0.9768389042388301,
-    "mid_share": 0.023021261540535076,
-    "little_known_share": 0.00013983422063481367,
-    "novelty_bits": 3.5421730974788415
-  },
-  "als_log_hours_r64_a10": {
-    "catalog_coverage": 0.15250212044105174,
-    "popular_share": 0.9687158838196644,
-    "mid_share": 0.031044881730574837,
-    "little_known_share": 0.00023923444976076556,
-    "novelty_bits": 3.4615021063093585
-  },
-  "als_log_hours_r64_a20": {
-    "catalog_coverage": 0.16963528413910092,
-    "popular_share": 0.9620644922164566,
-    "mid_share": 0.03768111058696678,
-    "little_known_share": 0.00025439719657658873,
-    "novelty_bits": 3.3550957164001773
-  },
-  "als_log_hours_r64_a40": {
-    "catalog_coverage": 0.18566581849024597,
-    "popular_share": 0.9527907877889346,
-    "mid_share": 0.04691859289709549,
-    "little_known_share": 0.00029061931396994405,
-    "novelty_bits": 3.346461038795753
-  }
-}
+<pre>reason_type                         hidden_gem  popular  similar_players
+model                                                                   
+als_preference_weight_r64_a20_gem4      578214        0           183140
+global_popularity                            0  1223856                0
+8s
 </pre>
 </div>
 </div>
 </div>
 </div>
 </div>
-<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=e091c13d">
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=d1fb344c">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
 <div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
 </div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
-<h2 id="6.-Save-the-best-run-for-the-blend,-the-bundles-and-the-app">6. Save the best run for the blend, the bundles and the app<a class="anchor-link" href="#6.-Save-the-best-run-for-the-blend,-the-bundles-and-the-app">¶</a></h2><p>The best run by hit@K (all answers, all players) is written to
-<code>&lt;run&gt;/models/als/</code>:</p>
-<ul>
-<li><code>item_factors</code>, <code>user_factors</code>, <code>params.json</code>: the model (folded-in players reuse the game factors);</li>
-<li><code>top_k</code>: the evaluated lists (top <code>max(eval_k)</code>, training-visible ownership skipped);</li>
-<li><code>bundle_candidates</code>: a longer list (top <code>CANDIDATE_K</code>) per evaluated player for
-the bundle step, skipping <strong>every</strong> owned game (hidden ones too, as a real offer
-must), with <code>popularity_band</code>, <code>can_bundle</code>, <code>can_anchor</code> and <code>list_price</code> from
-<code>features/game_popularity</code>. A "1 popular + 2 lesser-known" bundle takes its
-anchor from <code>can_anchor</code> rows and the rest from <code>mid</code> / <code>niche</code> rows with <code>can_bundle</code>.</li>
-</ul>
+<h2 id="6.-Check-and-save">6. Check and save<a class="anchor-link" href="#6.-Check-and-save">¶</a></h2><p>Fails instead of saving if a bundle has the wrong size, repeats a game, holds
+a game that cannot be bundled or that the player owns, or if its prices do
+not add up.</p>
 </div>
 </div>
 </div>
-</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=cc7c0468">
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=31fe63a3">
 <div class="jp-Cell-inputWrapper" tabindex="0">
 <div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
 </div>
@@ -8225,27 +8169,28 @@ anchor from <code>can_anchor</code> rows and the rest from <code>mid</code> / <c
 <div class="jp-InputPrompt jp-InputArea-prompt">In [7]:</div>
 <div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
 <div class="cm-editor cm-s-jupyter">
-<div class="highlight hl-ipython3"><pre><span></span><span class="n">SAVE_BEST</span> <span class="o">=</span> <span class="kc">True</span>
-<span class="n">CANDIDATE_K</span> <span class="o">=</span> <span class="mi">200</span>
-<span class="k">if</span> <span class="n">SAVE_BEST</span> <span class="ow">and</span> <span class="n">results</span><span class="p">:</span>
-    <span class="k">def</span><span class="w"> </span><span class="nf">overall_hit</span><span class="p">(</span><span class="n">result</span><span class="p">):</span>
-        <span class="k">return</span> <span class="nb">next</span><span class="p">(</span><span class="n">m</span><span class="p">[</span><span class="sa">f</span><span class="s1">'hit@</span><span class="si">{</span><span class="n">k</span><span class="si">}</span><span class="s1">'</span><span class="p">]</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">result</span><span class="p">[</span><span class="s1">'metrics'</span><span class="p">]</span>
-                    <span class="k">if</span> <span class="n">m</span><span class="p">[</span><span class="s1">'players'</span><span class="p">]</span> <span class="o">==</span> <span class="s1">'all players'</span> <span class="ow">and</span> <span class="n">m</span><span class="p">[</span><span class="s1">'answer_set'</span><span class="p">]</span> <span class="o">==</span> <span class="s1">'all'</span><span class="p">)</span>
-    <span class="n">best</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="n">overall_hit</span><span class="p">)</span>
-    <span class="n">fm</span><span class="p">,</span> <span class="n">recs</span> <span class="o">=</span> <span class="n">models</span><span class="p">[</span><span class="n">best</span><span class="p">[</span><span class="s1">'model'</span><span class="p">]]</span>
-    <span class="n">out</span> <span class="o">=</span> <span class="n">als</span><span class="o">.</span><span class="n">save_model</span><span class="p">(</span><span class="n">spark</span><span class="p">,</span> <span class="n">fm</span><span class="p">,</span> <span class="n">recs</span><span class="p">,</span> <span class="n">run_dir</span> <span class="o">/</span> <span class="s1">'models'</span> <span class="o">/</span> <span class="s1">'als'</span><span class="p">)</span>
-    <span class="n">owned_all</span> <span class="o">=</span> <span class="n">spark</span><span class="o">.</span><span class="n">read</span><span class="o">.</span><span class="n">parquet</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">run_dir</span> <span class="o">/</span> <span class="s1">'features/game_interactions_full'</span><span class="p">))</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="s1">'user_id'</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">)</span>
-    <span class="n">bands</span> <span class="o">=</span> <span class="n">tables</span><span class="p">[</span><span class="s1">'game_popularity'</span><span class="p">]</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="s1">'item_id'</span><span class="p">,</span> <span class="s1">'popularity_band'</span><span class="p">,</span> <span class="s1">'can_bundle'</span><span class="p">,</span> <span class="s1">'can_anchor'</span><span class="p">,</span> <span class="s1">'list_price'</span><span class="p">)</span>
-    <span class="n">candidates</span> <span class="o">=</span> <span class="p">(</span><span class="n">als</span><span class="o">.</span><span class="n">recommend</span><span class="p">(</span><span class="n">fm</span><span class="p">,</span> <span class="n">users</span><span class="p">,</span> <span class="n">popularity</span><span class="p">,</span> <span class="n">owned_all</span><span class="p">,</span> <span class="n">CANDIDATE_K</span><span class="p">,</span>
-                                <span class="n">work_dir</span><span class="o">=</span><span class="n">run_dir</span> <span class="o">/</span> <span class="s1">'models'</span> <span class="o">/</span> <span class="s1">'_work'</span> <span class="o">/</span> <span class="s1">'candidates'</span><span class="p">)</span>
-                  <span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">bands</span><span class="p">,</span> <span class="s1">'item_id'</span><span class="p">,</span> <span class="s1">'left'</span><span class="p">)</span><span class="o">.</span><span class="n">withColumn</span><span class="p">(</span><span class="s1">'model'</span><span class="p">,</span> <span class="n">F</span><span class="o">.</span><span class="n">lit</span><span class="p">(</span><span class="n">best</span><span class="p">[</span><span class="s1">'model'</span><span class="p">])))</span>
-    <span class="n">candidates</span><span class="o">.</span><span class="n">write</span><span class="o">.</span><span class="n">mode</span><span class="p">(</span><span class="s1">'overwrite'</span><span class="p">)</span><span class="o">.</span><span class="n">parquet</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">out</span> <span class="o">/</span> <span class="s1">'bundle_candidates'</span><span class="p">))</span>
-    <span class="nb">print</span><span class="p">(</span><span class="s1">'Best:'</span><span class="p">,</span> <span class="n">best</span><span class="p">[</span><span class="s1">'model'</span><span class="p">],</span> <span class="s1">'-&gt;'</span><span class="p">,</span> <span class="n">out</span><span class="p">)</span>
-    <span class="p">(</span><span class="n">spark</span><span class="o">.</span><span class="n">read</span><span class="o">.</span><span class="n">parquet</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">out</span> <span class="o">/</span> <span class="s1">'bundle_candidates'</span><span class="p">))</span><span class="o">.</span><span class="n">groupBy</span><span class="p">(</span><span class="s1">'popularity_band'</span><span class="p">)</span>
-     <span class="o">.</span><span class="n">agg</span><span class="p">(</span><span class="n">F</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="s1">'*'</span><span class="p">)</span><span class="o">.</span><span class="n">alias</span><span class="p">(</span><span class="s1">'candidates'</span><span class="p">),</span> <span class="n">F</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">F</span><span class="o">.</span><span class="n">col</span><span class="p">(</span><span class="s1">'can_anchor'</span><span class="p">)</span><span class="o">.</span><span class="n">cast</span><span class="p">(</span><span class="s1">'long'</span><span class="p">))</span><span class="o">.</span><span class="n">alias</span><span class="p">(</span><span class="s1">'anchors'</span><span class="p">),</span>
-          <span class="n">F</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">F</span><span class="o">.</span><span class="n">col</span><span class="p">(</span><span class="s1">'can_bundle'</span><span class="p">)</span><span class="o">.</span><span class="n">cast</span><span class="p">(</span><span class="s1">'long'</span><span class="p">))</span><span class="o">.</span><span class="n">alias</span><span class="p">(</span><span class="s1">'bundleable'</span><span class="p">))</span>
-     <span class="o">.</span><span class="n">orderBy</span><span class="p">(</span><span class="s1">'popularity_band'</span><span class="p">)</span><span class="o">.</span><span class="n">show</span><span class="p">())</span>
-<span class="n">spark</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
+<div class="highlight hl-ipython3"><pre><span></span><span class="n">problems</span> <span class="o">=</span> <span class="n">bundles</span><span class="o">.</span><span class="n">check_bundles</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">owned</span><span class="p">,</span> <span class="n">games</span><span class="p">,</span> <span class="n">reasons</span><span class="o">.</span><span class="n">REASON_TYPES</span><span class="p">)</span>
+<span class="k">if</span> <span class="n">problems</span><span class="p">:</span>
+    <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s1">'Bundles not saved:</span><span class="se">\n</span><span class="s1">  '</span> <span class="o">+</span> <span class="s1">'</span><span class="se">\n</span><span class="s1">  '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">problems</span><span class="p">))</span>
+<span class="n">target</span> <span class="o">=</span> <span class="n">models_dir</span> <span class="o">/</span> <span class="s1">'bundles'</span>
+<span class="n">target</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">old</span> <span class="ow">in</span> <span class="n">target</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="s1">'*.parquet'</span><span class="p">):</span>
+    <span class="n">old</span><span class="o">.</span><span class="n">unlink</span><span class="p">()</span>
+<span class="n">out</span><span class="o">.</span><span class="n">to_parquet</span><span class="p">(</span><span class="n">target</span> <span class="o">/</span> <span class="s1">'part-0.parquet'</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s1">'run_id'</span><span class="p">:</span> <span class="n">run_id</span><span class="p">,</span>
+    <span class="s1">'models'</span><span class="p">:</span> <span class="p">[</span><span class="n">GEM_MODEL</span><span class="p">,</span> <span class="n">POP_MODEL</span><span class="p">],</span>
+    <span class="s1">'rules'</span><span class="p">:</span> <span class="p">{</span><span class="s1">'bundle_size'</span><span class="p">:</span> <span class="nb">list</span><span class="p">(</span><span class="n">bundles</span><span class="o">.</span><span class="n">BUNDLE_SIZE</span><span class="p">),</span> <span class="s1">'target_size'</span><span class="p">:</span> <span class="n">bundles</span><span class="o">.</span><span class="n">TARGET_SIZE</span><span class="p">,</span>
+              <span class="s1">'bundles_per_player'</span><span class="p">:</span> <span class="n">bundles</span><span class="o">.</span><span class="n">N_BUNDLES</span><span class="p">,</span> <span class="s1">'gem_bands'</span><span class="p">:</span> <span class="nb">list</span><span class="p">(</span><span class="n">bundles</span><span class="o">.</span><span class="n">GEM_BANDS</span><span class="p">),</span>
+              <span class="s1">'widen_steps'</span><span class="p">:</span> <span class="nb">list</span><span class="p">(</span><span class="n">bundles</span><span class="o">.</span><span class="n">WIDEN_STEPS</span><span class="p">),</span> <span class="s1">'budget_quantiles'</span><span class="p">:</span> <span class="nb">list</span><span class="p">(</span><span class="n">bundles</span><span class="o">.</span><span class="n">BUDGET_QUANTILES</span><span class="p">),</span>
+              <span class="s1">'min_priced_games'</span><span class="p">:</span> <span class="n">bundles</span><span class="o">.</span><span class="n">MIN_PRICED_GAMES</span><span class="p">},</span>
+    <span class="s1">'discount'</span><span class="p">:</span> <span class="n">discount_info</span><span class="p">,</span>
+    <span class="s1">'budget_sources'</span><span class="p">:</span> <span class="n">budgets</span><span class="p">[</span><span class="s1">'budget_source'</span><span class="p">]</span><span class="o">.</span><span class="n">value_counts</span><span class="p">()</span><span class="o">.</span><span class="n">to_dict</span><span class="p">(),</span>
+    <span class="s1">'models_summary'</span><span class="p">:</span> <span class="n">bundles</span><span class="o">.</span><span class="n">summary</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">games</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s1">'item_id'</span><span class="p">)[</span><span class="s1">'popularity_band'</span><span class="p">],</span> <span class="nb">len</span><span class="p">(</span><span class="n">players</span><span class="p">)),</span>
+<span class="p">}</span>
+<span class="p">(</span><span class="n">models_dir</span> <span class="o">/</span> <span class="s1">'bundles_summary.json'</span><span class="p">)</span><span class="o">.</span><span class="n">write_text</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">indent</span><span class="o">=</span><span class="mi">2</span><span class="p">),</span> <span class="n">encoding</span><span class="o">=</span><span class="s1">'utf-8'</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">result</span><span class="p">[</span><span class="s1">'models_summary'</span><span class="p">],</span> <span class="n">indent</span><span class="o">=</span><span class="mi">2</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s1">'Saved </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">out</span><span class="p">)</span><span class="si">:</span><span class="s1">,</span><span class="si">}</span><span class="s1"> rows for </span><span class="si">{</span><span class="n">out</span><span class="p">[</span><span class="s2">"user_id"</span><span class="p">]</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span><span class="si">:</span><span class="s1">,</span><span class="si">}</span><span class="s1"> players -&gt; </span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s1">'</span><span class="p">)</span>
 </pre></div>
 </div>
 </div>
@@ -8258,16 +8203,183 @@ anchor from <code>can_anchor</code> rows and the rest from <code>mid</code> / <c
 <div class="jp-OutputArea-child">
 <div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
 <div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
-<pre>Best: als_preference_weight_r64_a20 -&gt; D:\Coding\Steam-Bundle-Recommender\data\cleaned_data\20261205T005712Z_d4e4107d\models\als
-+---------------+----------+-------+----------+
-|popularity_band|candidates|anchors|bundleable|
-+---------------+----------+-------+----------+
-|            mid|   2699092|      0|   2202044|
-|          niche|      6476|      0|      5783|
-|        popular|   9165632|6116676|   7986708|
-+---------------+----------+-------+----------+
-
+<pre>{
+  "als_preference_weight_r64_a20_gem4": {
+    "players": 61576,
+    "players_share": 0.7027,
+    "bundles": 180001,
+    "bundles_per_player": 2.92,
+    "games_per_bundle": {
+      "3": 5714,
+      "4": 127223,
+      "5": 47064
+    },
+    "fits_own_budget": 0.9426,
+    "budget_widened": 0.0574,
+    "with_lesser_known": 1.0,
+    "lesser_known_share_of_games": 0.7595,
+    "median_bundle_price": 52.45
+  },
+  "global_popularity": {
+    "players": 87439,
+    "players_share": 0.9979,
+    "bundles": 261151,
+    "bundles_per_player": 2.99,
+    "games_per_bundle": {
+      "3": 436,
+      "4": 81027,
+      "5": 179688
+    },
+    "fits_own_budget": 0.8848,
+    "budget_widened": 0.1152,
+    "with_lesser_known": 1.0,
+    "lesser_known_share_of_games": 0.7866,
+    "median_bundle_price": 42.7
+  }
+}
+Saved 1,985,210 rows for 87,576 players -&gt; D:\Coding\Steam-Bundle-Recommender\data\cleaned_data\20261205T005712Z_d4e4107d\models\bundles
 </pre>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="jp-Cell jp-MarkdownCell jp-Notebook-cell" id="cell-id=84e017d2">
+<div class="jp-Cell-inputWrapper" tabindex="0">
+<div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
+</div>
+<div class="jp-InputArea jp-Cell-inputArea"><div class="jp-InputPrompt jp-InputArea-prompt">
+</div><div class="jp-RenderedHTMLCommon jp-RenderedMarkdown jp-MarkdownOutput" data-mime-type="text/markdown">
+<h2 id="7.-Look-at-one-player">7. Look at one player<a class="anchor-link" href="#7.-Look-at-one-player">¶</a></h2>
+</div>
+</div>
+</div>
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=4641a2da">
+<div class="jp-Cell-inputWrapper" tabindex="0">
+<div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
+</div>
+<div class="jp-InputArea jp-Cell-inputArea">
+<div class="jp-InputPrompt jp-InputArea-prompt">In [8]:</div>
+<div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
+<div class="cm-editor cm-s-jupyter">
+<div class="highlight hl-ipython3"><pre><span></span><span class="n">names</span> <span class="o">=</span> <span class="n">games</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s1">'item_id'</span><span class="p">)[</span><span class="s1">'name'</span><span class="p">]</span>
+<span class="n">bands</span> <span class="o">=</span> <span class="n">games</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s1">'item_id'</span><span class="p">)[</span><span class="s1">'popularity_band'</span><span class="p">]</span>
+<span class="n">someone</span> <span class="o">=</span> <span class="n">out</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">out</span><span class="p">[</span><span class="s1">'model'</span><span class="p">]</span> <span class="o">==</span> <span class="n">GEM_MODEL</span><span class="p">,</span> <span class="s1">'user_id'</span><span class="p">]</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">random_state</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span><span class="o">.</span><span class="n">iat</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<span class="n">view</span> <span class="o">=</span> <span class="n">out</span><span class="p">[(</span><span class="n">out</span><span class="p">[</span><span class="s1">'user_id'</span><span class="p">]</span> <span class="o">==</span> <span class="n">someone</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">out</span><span class="p">[</span><span class="s1">'model'</span><span class="p">]</span> <span class="o">==</span> <span class="n">GEM_MODEL</span><span class="p">)]</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+<span class="n">view</span><span class="p">[</span><span class="s1">'game'</span><span class="p">]</span> <span class="o">=</span> <span class="n">view</span><span class="p">[</span><span class="s1">'item_id'</span><span class="p">]</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">names</span><span class="p">)</span>
+<span class="n">view</span><span class="p">[</span><span class="s1">'band'</span><span class="p">]</span> <span class="o">=</span> <span class="n">view</span><span class="p">[</span><span class="s1">'item_id'</span><span class="p">]</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">bands</span><span class="p">)</span>
+<span class="n">view</span><span class="p">[</span><span class="s1">'because'</span><span class="p">]</span> <span class="o">=</span> <span class="n">view</span><span class="p">[</span><span class="s1">'because_item_id'</span><span class="p">]</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">names</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Budget $</span><span class="si">{</span><span class="n">view</span><span class="p">[</span><span class="s1">'budget_low'</span><span class="p">]</span><span class="o">.</span><span class="n">iat</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2">-$</span><span class="si">{</span><span class="n">view</span><span class="p">[</span><span class="s1">'budget_high'</span><span class="p">]</span><span class="o">.</span><span class="n">iat</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> "</span>
+      <span class="sa">f</span><span class="s2">"(</span><span class="si">{</span><span class="n">view</span><span class="p">[</span><span class="s1">'budget_source'</span><span class="p">]</span><span class="o">.</span><span class="n">iat</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">}</span><span class="s2">)"</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">rank</span><span class="p">,</span> <span class="n">b</span> <span class="ow">in</span> <span class="n">view</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s1">'bundle_rank'</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="se">\n</span><span class="s2">Bundle </span><span class="si">{</span><span class="n">rank</span><span class="si">}</span><span class="s2">: list $</span><span class="si">{</span><span class="n">b</span><span class="p">[</span><span class="s1">'list_total'</span><span class="p">]</span><span class="o">.</span><span class="n">iat</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> -&gt; $</span><span class="si">{</span><span class="n">b</span><span class="p">[</span><span class="s1">'bundle_price'</span><span class="p">]</span><span class="o">.</span><span class="n">iat</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span>
+          <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="s1">' (budget widened)'</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="n">b</span><span class="p">[</span><span class="s1">'budget_widened'</span><span class="p">]</span><span class="o">.</span><span class="n">iat</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="s1">''</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">b</span><span class="p">[[</span><span class="s1">'position'</span><span class="p">,</span> <span class="s1">'game'</span><span class="p">,</span> <span class="s1">'band'</span><span class="p">,</span> <span class="s1">'list_price'</span><span class="p">,</span> <span class="s1">'reason_type'</span><span class="p">,</span> <span class="s1">'because'</span><span class="p">]]</span><span class="o">.</span><span class="n">to_string</span><span class="p">(</span><span class="n">index</span><span class="o">=</span><span class="kc">False</span><span class="p">))</span>
+</pre></div>
+</div>
+</div>
+</div>
+</div>
+<div class="jp-Cell-outputWrapper">
+<div class="jp-Collapser jp-OutputCollapser jp-Cell-outputCollapser">
+</div>
+<div class="jp-OutputArea jp-Cell-outputArea">
+<div class="jp-OutputArea-child">
+<div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
+<div class="jp-RenderedText jp-OutputArea-output" data-mime-type="text/plain" tabindex="0">
+<pre>Budget $45-$90 (own_library)
+
+Bundle 1: list $89.95 -&gt; $67.44
+ position                     game    band  list_price     reason_type            because
+        1                 PAYDAY 2 popular        4.99 similar_players      Left 4 Dead 2
+        2               Miscreated     mid       19.99      hidden_gem          Hurtworld
+        3                   Damned     mid        9.99      hidden_gem          Contagion
+        4               Dead Realm     mid       14.99      hidden_gem H1Z1: Just Survive
+        5 Life is Feudal: Your Own     mid       39.99      hidden_gem          Hurtworld
+
+Bundle 2: list $84.96 -&gt; $63.69
+ position                         game    band  list_price     reason_type                                                     because
+        1                       Arma 3 popular       39.99 similar_players                                                        DayZ
+        2 Survival: Postapocalypse Now     mid        4.99      hidden_gem                                                   Hurtworld
+        3     FINAL FANTASY XIV Online     mid       19.99      hidden_gem Ghost in the Shell Stand Alone Complex First Assault Online
+        4                         GRAV     mid       19.99      hidden_gem                                                   Hurtworld
+
+Bundle 3: list $89.96 -&gt; $67.44
+ position           game    band  list_price     reason_type                    because
+        1 Reign Of Kings popular       19.99 similar_players                  Hurtworld
+        2  The Fifth Day     mid       14.99      hidden_gem        Nether: Resurrected
+        3          Squad     mid       39.99      hidden_gem Tom Clancy’s The Division™
+        4   Savage Lands     mid       14.99      hidden_gem                  Hurtworld
+
+
+Bundle 1: list $89.95 -&gt; $67.44
+ position                     game    band  list_price     reason_type            because
+        1                 PAYDAY 2 popular        4.99 similar_players      Left 4 Dead 2
+        2               Miscreated     mid       19.99      hidden_gem          Hurtworld
+        3                   Damned     mid        9.99      hidden_gem          Contagion
+        4               Dead Realm     mid       14.99      hidden_gem H1Z1: Just Survive
+        5 Life is Feudal: Your Own     mid       39.99      hidden_gem          Hurtworld
+
+Bundle 2: list $84.96 -&gt; $63.69
+ position                         game    band  list_price     reason_type                                                     because
+        1                       Arma 3 popular       39.99 similar_players                                                        DayZ
+        2 Survival: Postapocalypse Now     mid        4.99      hidden_gem                                                   Hurtworld
+        3     FINAL FANTASY XIV Online     mid       19.99      hidden_gem Ghost in the Shell Stand Alone Complex First Assault Online
+        4                         GRAV     mid       19.99      hidden_gem                                                   Hurtworld
+
+Bundle 3: list $89.96 -&gt; $67.44
+ position           game    band  list_price     reason_type                    because
+        1 Reign Of Kings popular       19.99 similar_players                  Hurtworld
+        2  The Fifth Day     mid       14.99      hidden_gem        Nether: Resurrected
+        3          Squad     mid       39.99      hidden_gem Tom Clancy’s The Division™
+        4   Savage Lands     mid       14.99      hidden_gem                  Hurtworld
+</pre>
+</div>
+</div>
+</div>
+</div>
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell" id="cell-id=015d4088">
+<div class="jp-Cell-inputWrapper" tabindex="0">
+<div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
+</div>
+<div class="jp-InputArea jp-Cell-inputArea">
+<div class="jp-InputPrompt jp-InputArea-prompt">In [9]:</div>
+<div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
+<div class="cm-editor cm-s-jupyter">
+<div class="highlight hl-ipython3"><pre><span></span><span class="n">spark</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
+</pre></div>
+</div>
+</div>
+</div>
+</div>
+<div class="jp-Cell-outputWrapper">
+<div class="jp-Collapser jp-OutputCollapser jp-Cell-outputCollapser">
+</div>
+<div class="jp-OutputArea jp-Cell-outputArea">
+<div class="jp-OutputArea-child">
+<div class="jp-OutputPrompt jp-OutputArea-prompt"></div>
+<div class="jp-RenderedText jp-OutputArea-output" data-mime-type="application/vnd.jupyter.stderr" tabindex="0">
+<pre>
+<span class="ansi-red-fg">---------------------------------------------------------------------------</span>
+<span class="ansi-red-fg">NameError</span>                                 Traceback (most recent call last)
+<span class="ansi-cyan-fg">Cell</span><span class="ansi-cyan-fg"> </span><span class="ansi-green-fg">In[9]</span><span class="ansi-green-fg">, line 1</span>
+<span class="ansi-green-fg">----&gt; </span><span class="ansi-green-fg">1</span> spark.stop()
+
+<span class="ansi-red-fg">NameError</span>: name 'spark' is not defined</pre>
+</div>
+</div>
+</div>
+</div>
+</div><div class="jp-Cell jp-CodeCell jp-Notebook-cell jp-mod-noOutputs" id="cell-id=daa2e305">
+<div class="jp-Cell-inputWrapper" tabindex="0">
+<div class="jp-Collapser jp-InputCollapser jp-Cell-inputCollapser">
+</div>
+<div class="jp-InputArea jp-Cell-inputArea">
+<div class="jp-InputPrompt jp-InputArea-prompt">In [ ]:</div>
+<div class="jp-CodeMirrorEditor jp-Editor jp-InputArea-editor" data-type="inline">
+<div class="cm-editor cm-s-jupyter">
+<div class="highlight hl-ipython3"><pre><span></span> 
+</pre></div>
 </div>
 </div>
 </div>

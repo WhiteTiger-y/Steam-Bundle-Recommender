@@ -8,7 +8,7 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
-from app.contract import TABLES, read_table, run_settings, validate_folder  # noqa: E402
+from app.contract import read_table, run_settings, validate_folder  # noqa: E402
 from app.settings import DATA_DIR_ENV, data_dir, using_mock_data  # noqa: E402
 
 st.title('About')
@@ -28,7 +28,9 @@ The budget comes from historical list prices in the library, with a typical budg
 than three paid games. The displayed discount is estimated from historical bundles.
 
 #### About the data
-Play data is from 2016 and store prices are from 2017-18, so this is not the current Steam store.
+The comparison and demo profiles use 2016 play history and 2017–18 prices. The optional 2026 live model
+uses public libraries and the [FronkonGames catalog](https://huggingface.co/datasets/FronkonGames/steam-games-dataset).
+Catalog prices are snapshots. Bundle discounts are simulated.
 Players are shown by anonymized ID only. Game images load from Steam's public image server.
 This is a student project, not affiliated with Valve or Steam.
 ''')
@@ -57,7 +59,8 @@ if any(problems.values()):
         for problem in found:
             st.write(f'- {problem}')
 else:
-    st.success(f'All {len(TABLES)} tables pass the data contract: ' + ', '.join(f'`{n}`' for n in TABLES))
+    checked = [name for name in problems if name != 'cross-table']
+    st.success(f'All {len(checked)} tables pass the data contract: ' + ', '.join(f'`{n}`' for n in checked))
     run = run_settings(read_table(folder, 'run_settings'))
     sample = ('every player' if run.demo_players_per_tier is None
               else f'a demo sample of up to {run.demo_players_per_tier} players per tier')

@@ -20,7 +20,8 @@ def catalog_shelf(games: pd.DataFrame, bands: list, size: int = SHELF_SIZE) -> l
 
 def gem_picks(recs: pd.DataFrame, user_id: str, skip=(), size: int = SHELF_SIZE) -> pd.DataFrame:
     """The player's best hidden gems from the gem-boosted model's list, leaving out the games in ``skip``."""
-    rows = player_list(recs, user_id, PREFERRED_BUNDLE_MODEL)
+    model = 'als_2026_discovery' if 'als_2026_discovery' in set(recs.model) else PREFERRED_BUNDLE_MODEL
+    rows = player_list(recs, user_id, model)
     return rows[(rows['reason_type'] == 'hidden_gem') & ~rows['item_id'].isin(list(skip))].head(size)
 
 

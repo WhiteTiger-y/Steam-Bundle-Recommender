@@ -11,7 +11,9 @@ Nothing is written to disk. Errors never include the request, which holds the ke
 """
 import time
 import urllib.error
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from app.live_bundles import Preferences, build_groups
 
 import numpy as np
 import pandas as pd
@@ -37,12 +39,18 @@ class LiveAccount:
     user_id: str     # anonymized, like every player in the app
     tables: dict     # contract table name -> rows for this account
     owned: int       # games in the Steam library
-    known: int       # of those, games in our data (2016)
+    known: int       # of those, games in the active catalog
     learned: int     # played games the ALS model could learn from
+
+    dataset: str = '2016'
+    blend_weight: float = 0.0
+    preferences: Preferences = Preferences()
+    styles: dict = field(default_factory=dict)
+    library_rows: list = field(default_factory=list, repr=False)
 
     @property
     def message(self) -> str:
-        text = f'Loaded {self.owned:,} games; {self.known:,} are in our 2016 data.'
+        text = f'Loaded {self.owned:,} games; {self.known:,} match the {self.dataset} catalog.'
         if not self.learned:
             return text + ' None of the games played are in the model, so the picks are popularity only.'
         return text + f' The picks are based on {self.learned:,} played games.'
@@ -84,7 +92,8 @@ def _ranked(item_ids, scores=None) -> pd.DataFrame:
                          'score': np.nan if scores is None else np.asarray(scores, dtype=float)})
 
 
-def player_lists(model: LiveModel, ratings: pd.DataFrame, owned: set, played: int, main_genre: str | None) -> dict:
+def player_lists(model: LiveModel, ratings: pd.DataFrame, owned: set, played: int, main_genre: str | None,
+                 rankings=None) -> dict:
     """The five lists of models/05_recommendations for one player, `blend_depth` deep (genre: TOP_K).
 
     ratings: item_id, rating (positive). owned: game groups to skip. played:
@@ -100,7 +109,7 @@ def player_lists(model: LiveModel, ratings: pd.DataFrame, owned: set, played: in
     lists = {'popularity': _ranked(free['item_id'].head(depth)).assign(reason_type='popular')}
 
     in_genre = free['genres_clean'].map(lambda g: main_genre is not None and g is not None and main_genre in list(g))
-    genre = _ranked(pd.concat([free[in_genre], free[~in_genre]])['item_id'].head(TOP_K))
+    genre = _ranked(pd.concat([free.loc[in_genre.astype(bool)], free.loc[~in_genre.astype(bool)]])['item_id'].head(TOP_K))
     lists['genre'] = genre.assign(reason_type=np.where(np.arange(len(genre)) < in_genre.sum(), 'genre_match', 'popular'))
 
     position = {g: i for i, g in enumerate(model.item_ids)}
@@ -114,10 +123,13 @@ def player_lists(model: LiveModel, ratings: pd.DataFrame, owned: set, played: in
         skip = np.flatnonzero(np.isin(ids.astype(str), list(owned))) if owned else np.array([], dtype=np.int64)
         boost = als.gem_multiplier(train_players.reindex(ids).fillna(0), s['gem_strength'], s['gem_k'])
         for name, multiplier in [('als', None), ('als_gem', boost.astype(np.float32))]:
-            top, scores = als.score_top_k(vector[None, :], model.item_vecs[cols], depth,
+            top, scores = als.score_top_k(vector[None, :], model.item_vecs[cols], len(ids) if rankings is not None else depth,
                                           np.zeros(len(skip), dtype=np.int64), skip, item_multiplier=multiplier)
             keep = top[0] >= 0
             found = _ranked(ids[top[0][keep]], scores[0][keep])
+            if rankings is not None:
+                rankings[name] = pd.Index(found.item_id)
+                found = found.head(depth)
             lists[name] = found.assign(reason_type=reasons.als_reasons(found['item_id'], train_players, lesser_below))
 
     # models/als.blend_lists for one player
@@ -130,6 +142,26 @@ def player_lists(model: LiveModel, ratings: pd.DataFrame, owned: set, played: in
     lists['blend'] = _ranked(both['item_id'], both['score']).assign(
         reason_type=reasons.blend_reasons(both['item_id'], both['als_part'], both['pop_part'], train_players,
                                           lesser_below))
+    if rankings is not None and known:
+        rankings['blend_weight'] = weight
+        # Keep the exact recommendation prefix. For restrictive budgets, extend
+        # it using the same weighted rank formula over the full candidate pool.
+        head = lists['blend'].set_index('item_id')['reason_type']
+        als_ids = rankings['als_gem']
+        pop_ids = pd.Index(free['item_id'])
+        full_depth = max(len(als_ids), len(pop_ids), 1)
+
+        def contribution(ids, share):
+            return pd.Series(share * (1 - np.arange(len(ids)) / full_depth), index=ids)
+
+        tail = pd.DataFrame({'als_part': contribution(als_ids, weight),
+                             'pop_part': contribution(pop_ids, 1 - weight)}).fillna(0.0)
+        tail = tail.drop(index=head.index).rename_axis('item_id').reset_index()
+        tail['score'] = tail.als_part + tail.pop_part
+        tail = tail.sort_values(['score', 'item_id'], ascending=[False, True])
+        why = reasons.blend_reasons(tail.item_id, tail.als_part, tail.pop_part, train_players, lesser_below)
+        rankings['blend_reasons'] = pd.concat([head, pd.Series(why, index=tail.item_id)])
+        rankings['blend'] = rankings['blend_reasons'].index
     return lists
 
 
@@ -165,7 +197,8 @@ def genre_rows(model: LiveModel, played: pd.DataFrame) -> tuple[pd.DataFrame, st
 # ---------------------------------------------------------------------------
 # Bundles
 
-def player_bundles(model: LiveModel, user_id: str, gem_list: pd.DataFrame | None, owned: set) -> pd.DataFrame:
+def player_bundles(model: LiveModel, user_id: str, gem_list: pd.DataFrame | None, owned: set,
+                   *, rankings=None, excluded=None, main_genre=None, styles=None, preferences=Preferences()) -> pd.DataFrame:
     """models/07_bundles and 08_bundle_rules for one player: bundles from the gem model's list and from popularity."""
     s = model.settings
     info = model.games.set_index('item_id')
@@ -174,15 +207,20 @@ def player_bundles(model: LiveModel, user_id: str, gem_list: pd.DataFrame | None
     budget = pd.DataFrame([{'user_id': user_id, 'budget_low': low, 'budget_high': high, 'budget_source': 'all_players'}])
     if (prices['list_price'] > 0).sum() >= bundles.MIN_PRICED_GAMES:
         budget = bundles.budget_bands([user_id], prices)
-    rows = []
-    if gem_list is not None:
-        ranked = gem_list[['item_id', 'rank']].join(info[['list_price', 'can_anchor', 'can_bundle', 'popularity_band']],
-                                                    on='item_id').assign(user_id=user_id)
-        rows += bundles.bundles_from_lists(ranked[ranked['can_bundle'].astype(bool)], budget, s['models']['als_gem'],
-                                           s['discount'])
-    mine = pd.DataFrame({'user_id': user_id, 'item_id': sorted(owned)}, dtype=object)
-    rows += bundles.bundles_from_shared_list(bundles.shared_candidates(model.games), [user_id], mine, budget,
-                                             s['models']['popularity'], s['discount'])
+    if rankings is not None:
+        rows, labels = build_groups(model, user_id, rankings, owned, excluded, budget.iloc[0], main_genre, preferences)
+        styles.update(labels)
+    else:
+        rows = []
+        if gem_list is not None:
+            ranked = gem_list[['item_id', 'rank']].join(info[['list_price', 'can_anchor', 'can_bundle', 'popularity_band']],
+                                                        on='item_id').assign(user_id=user_id)
+            rows += bundles.bundles_from_lists(ranked[ranked['can_bundle'].astype(bool)], budget, s['models']['als_gem'],
+                                               s['discount'], compat=model.compatibility)
+        mine = pd.DataFrame({'user_id': user_id, 'item_id': sorted(owned)}, dtype=object)
+        rows += bundles.bundles_from_shared_list(bundles.shared_candidates(model.games), [user_id], mine, budget,
+                                                 s['models']['popularity'], s['discount'],
+                                                 compat=model.compatibility)
     if not rows:
         return pd.DataFrame()
     out = pd.DataFrame(rows)
@@ -203,17 +241,28 @@ def tier_of(owned: int, played: int, edges) -> str:
 
 def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAccount:
     """Everything the pages show for one account, from its Steam library (``fetch_library``)."""
-    s, user_id = model.settings, anonymize_user_id(steam_id)
+    return recommend_library(model, anonymize_user_id(steam_id), steam_games)
+
+
+def recommend_library(model, user_id, steam_games, preferences=Preferences()):
+    """Recompute using session library rows and an already anonymized ID."""
+    s = model.settings
     raw = pd.DataFrame(steam_games, columns=['item_id', 'item_name', 'playtime_forever']).astype({'item_id': str})
+    library_rows = raw.to_dict('records') if s.get('dataset') == '2026' else []
     raw = raw.merge(model.catalog, on='item_id', how='left')
     known = raw.dropna(subset=['game_group_id'])
     library = known.groupby('game_group_id', as_index=False)['playtime_forever'].sum().rename(
         columns={'game_group_id': 'item_id', 'playtime_forever': 'playtime_min'})
     owned = set(library['item_id'])
-    ratings = library_ratings(library, model.signals, 'preference_weight', s['config'])
+    modern = s.get('dataset') == '2026'
+    ratings = library_ratings(library, model.signals, s['als'].get('option', 'preference_weight'), s['config'])
     genres, main_genre = genre_rows(model, ratings)
-    lists = player_lists(model, ratings, owned, len(ratings), main_genre)
     learned = int(ratings['item_id'].isin(set(model.item_ids)).sum())
+
+    rankings = {} if modern else None
+    styles = {}
+    excluded = preferences.excluded(model.games) if modern else set()
+    lists = player_lists(model, ratings, owned | excluded, learned if modern else len(ratings), main_genre, rankings)
 
     # --- recommendations and bundles, with reasons
     liked = ratings[['item_id']].assign(user_id=user_id)
@@ -230,12 +279,18 @@ def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAcco
 
     recs = explain(pd.concat([f.head(TOP_K).assign(model=s['models'][key], user_id=user_id)
                               for key, f in lists.items()], ignore_index=True))
-    bundle_rows = player_bundles(model, user_id, lists.get('als_gem'), owned)
+    bundle_rows = player_bundles(model, user_id, lists.get('als_gem'), owned, rankings=rankings,
+                                 excluded=excluded, main_genre=main_genre, styles=styles, preferences=preferences)
     if len(bundle_rows):
         is_gem = bundle_rows['model'] == s['models']['als_gem']
         kinds = reasons.als_reasons(bundle_rows['item_id'], model.games.set_index('item_id')['train_players'],
                                     s['config']['popularity_band_edges'][1])
-        bundle_rows = explain(bundle_rows.assign(reason_type=np.where(is_gem, kinds, 'popular')))
+        bundle_rows['reason_type'] = np.where(is_gem, kinds, 'popular')
+        if modern and 'blend' in rankings:
+            blended = bundle_rows.model == s['models']['blend']
+            bundle_rows.loc[blended, 'reason_type'] = bundle_rows.loc[blended, 'item_id'].map(
+                rankings['blend_reasons'])
+        bundle_rows = explain(bundle_rows)
 
     # --- library and profile: every Steam game, also the ones our data does not know
     new = raw[raw['game_group_id'].isna()].drop_duplicates('item_id')
@@ -243,8 +298,11 @@ def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAcco
         columns={'playtime_forever': 'playtime_min'})], ignore_index=True)
     label = dict(zip(ratings['item_id'], np.where(ratings['rating'] > s['config']['preference_weights'][
         'played_low_evidence'], 'inferred_like', 'unknown')))
+    if modern:
+        # Log hours are confidence weights, not a binary preference label.
+        label = {}
     shelf = minutes.assign(user_id=user_id, play_status=np.where(minutes['playtime_min'] > 0, 'played', 'unplayed'),
-                           preference_label=minutes['item_id'].map(label).fillna('unknown'))
+                           preference_label=minutes['item_id'].map(label).astype('string').fillna('unknown'))
     n_played = int((minutes['playtime_min'] > 0).sum())
     profile = pd.DataFrame([{
         'user_id': user_id, 'user_tier': tier_of(len(minutes), n_played, s['config']['user_tier_edges']),
@@ -257,6 +315,15 @@ def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAcco
         'can_anchor': False} for i, n in zip(new['item_id'], new['item_name'])])
 
     tables = {}
+    if modern:
+        visible = owned | set(recs.item_id) | set(bundle_rows.get('item_id', []))
+        known_games = model.games[model.games.item_id.isin(visible)]
+        unknown_games = pd.concat([known_games, unknown_games], ignore_index=True)
+        labels = {'popularity': 'Popular', 'genre': 'Popular in your genre', 'als': 'ALS',
+                  'als_gem': 'ALS + discovery', 'blend': 'Blend'}
+        tables['models'] = pd.DataFrame([
+            dict(model=s['models'][key], label=label, is_default=key == 'blend', position=i)
+            for i, (key, label) in enumerate(labels.items(), 1)])
     for name, frame in {'player_profile': profile, 'player_library': shelf, 'player_genres': genres.assign(user_id=user_id),
                         'recommendations': recs, 'bundles': bundle_rows, 'games': unknown_games}.items():
         table = to_arrow(name, frame)
@@ -264,4 +331,9 @@ def live_account(model: LiveModel, steam_id: str, steam_games: list) -> LiveAcco
         if problems:
             raise ValueError(f'Live {name} rows break the data contract: {problems}')
         tables[name] = to_frame(table)
-    return LiveAccount(user_id, tables, owned=len(minutes), known=len(library), learned=learned)
+        if modern and name == 'games':
+            years = known_games.set_index('item_id').release.dt.year
+            tables[name]['release_year'] = tables[name].item_id.map(years).astype('Int64')
+    return LiveAccount(user_id, tables, owned=len(minutes), known=len(library), learned=learned,
+                       dataset=s.get('dataset', '2016'), preferences=preferences, styles=styles,
+                       library_rows=library_rows, blend_weight=rankings.get('blend_weight', 0.0) if modern else 0.0)

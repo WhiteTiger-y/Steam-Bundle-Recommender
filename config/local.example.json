@@ -5,7 +5,7 @@
   "mode": "sample",
   "max_library_records": 200,
   "spark_master": "local[2]",
-  "driver_memory": "2g",
+  "driver_memory": "4g",
   "shuffle_partitions": 4,
   "max_line_bytes": 8388608,
   "max_ast_nodes": 500000,

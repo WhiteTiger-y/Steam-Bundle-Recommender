@@ -17,7 +17,8 @@ from app.backlog import (STATUS_FILTERS, backlog_summary, backlog_value_text, ge
 from app.charts import genre_bars  # noqa: E402
 from app.components import BUNDLES_PAGE, RECS_PAGE, show_images  # noqa: E402
 from app.contract import GENRE_SCORE_RANGE, USER_TIERS  # noqa: E402
-from app.data import choose_player, chosen_player, load_or_stop, player_label, run_settings_or_stop  # noqa: E402
+from app.data import choose_player, chosen_player, load_optional, load_or_stop, player_label, run_settings_or_stop  # noqa: E402
+from app.insights import group_name  # noqa: E402
 from app.live_panel import steam_account_panel  # noqa: E402
 from app.players import filter_players, find_player, player_summary, random_player, tier_counts  # noqa: E402
 from app.ui import image_url  # noqa: E402
@@ -87,6 +88,9 @@ bundles_col.page_link(BUNDLES_PAGE, label='See their bundles', icon=':material/a
 recs_col.page_link(RECS_PAGE, label='See recommended games', icon=':material/arrow_forward:')
 if summary['note']:
     st.info(summary['note'])
+group = group_name(load_optional('player_segments'), load_optional('segments'), current)
+if group:
+    st.caption(f'Player group: **{group}**. See Insights for all groups.')
 if not summary['owned_games']:
     st.stop()
 
@@ -113,7 +117,7 @@ else:
                                'Image': st.column_config.ImageColumn('', width='small'),
                                'Hours': st.column_config.NumberColumn(format='%.1f', help='Empty when unknown.'),
                                'Price': st.column_config.NumberColumn(
-                                   format='$%.2f', help='2017-18 store list price (USD); empty when unknown.')})
+                                   format='$%.2f', help='Catalog price; empty when unknown.')})
 
     a, b = side.columns(2)
     a.metric('Owned games', f'{s["owned_games"]:,}')
@@ -123,7 +127,7 @@ else:
              help='Unplayed games as a share of owned games.')
     value, value_note = backlog_value_text(s)
     side.metric('Backlog value', value,
-                help='Sum of the list prices of the unplayed games (2017-18 USD), not what the player paid.')
+                help='Sum of the catalog prices of unplayed games, not what the player paid.')
     if value_note:
         side.caption(value_note)
     if s['unknown_games']:

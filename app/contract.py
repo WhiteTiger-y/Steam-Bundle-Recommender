@@ -229,6 +229,44 @@ TABLES = {t.name: t for t in [
     )),
 ]}
 
+# Extra tables for the Insights page. A folder may leave them out: an export made before they existed, or from a
+# run without the stage behind one, is still valid, and the page says what is missing.
+OPTIONAL_TABLES = {t.name: t for t in [
+    Table('player_segments', 'One row per player: the group from models/09_player_segments.', ('user_id',), (
+        _user(),
+        Column('segment', 'string', doc='Group ID, as in segments.'),
+    )),
+    Table('segments', 'One row per player group, over every player of the run.', ('segment',), (
+        Column('segment', 'string', doc='Group ID: S1, S2, ..., or EMPTY / UNPLAYED.'),
+        Column('segment_name', 'string', doc='Readable name.'),
+        Column('players', 'int64', min=1, doc='Players in the group (the whole run, not the demo sample).'),
+        Column('library_games', 'float64', nullable=True, min=0.0, doc='Median games owned; null for EMPTY and UNPLAYED.'),
+        Column('hours', 'float64', nullable=True, min=0.0, doc='Median hours played.'),
+        Column('backlog_share', 'float64', nullable=True, **_RATE, doc='Mean share of owned games never played.'),
+        Column('top_game_share', 'float64', nullable=True, **_RATE, doc='Mean share of playtime in the most-played game.'),
+        Column('top_genres', 'list<string>', doc='Genres this group plays more than the average player, strongest first.'),
+    )),
+    Table('co_play_rules', 'FP-Growth rules from models/bundle_rules.', ('antecedent_item_id', 'consequent_item_id'), (
+        Column('antecedent_item_id', 'string', doc='Players who play this game ...'),
+        Column('consequent_item_id', 'string', doc='... also play this one.'),
+        Column('support', 'float64', **_RATE, doc='Share of player lists with both games.'),
+        Column('confidence', 'float64', **_RATE, doc='Share of the first game\'s players who also play the second.'),
+        Column('lift', 'float64', min=0.0, doc='confidence / the second game\'s share among all players.'),
+    )),
+    Table('stage_runtimes', 'Measured time per pipeline stage (tools/time_stages.py).', ('stage',), (
+        Column('position', 'int64', min=1, doc='Pipeline order.'),
+        Column('stage', 'string', doc='Source file without .py.'),
+        Column('seconds', 'float64', min=0.0, doc='Wall-clock time, with Spark start-up and writing.'),
+        Column('mode', 'string', allowed=('sample', 'full')),
+        Column('spark_master', 'string', doc='Spark master, e.g. local[4].'),
+        Column('driver_memory', 'string', doc='Spark driver memory.'),
+        Column('machine', 'string', doc='System and core count.'),
+        Column('timed_run_id', 'string', doc='The run that was timed; may differ from run_settings.run_id.'),
+        Column('note', 'string', nullable=True, doc='What the time leaves out, if anything.'),
+    )),
+]}
+ALL_TABLES = {**TABLES, **OPTIONAL_TABLES}
+
 
 class ContractError(ValueError):
     """A table breaks the data contract."""
@@ -299,7 +337,7 @@ def run_settings(frame: pd.DataFrame) -> RunSettings:
 
 
 def arrow_schema(name: str) -> pa.Schema:
-    return pa.schema([pa.field(c.name, ARROW_TYPES[c.type]) for c in TABLES[name].columns])
+    return pa.schema([pa.field(c.name, ARROW_TYPES[c.type]) for c in ALL_TABLES[name].columns])
 
 
 def to_frame(table: pa.Table) -> pd.DataFrame:
@@ -493,9 +531,9 @@ ROW_RULES = {
 
 def validate_table(name: str, table: pa.Table) -> list[str]:
     """Problems with one table, each prefixed with the table name; empty if it is valid."""
-    if name not in TABLES:
-        return [f'{name}: not a contract table (known: {", ".join(TABLES)})']
-    spec, actual = TABLES[name], {f.name: f.type for f in table.schema}
+    if name not in ALL_TABLES:
+        return [f'{name}: not a contract table (known: {", ".join(ALL_TABLES)})']
+    spec, actual = ALL_TABLES[name], {f.name: f.type for f in table.schema}
     problems = []
     missing = [c for c in spec.column_names if c not in actual]
     extra = [c for c in actual if c not in spec.column_names]
@@ -526,7 +564,7 @@ def _cross_table_problems(frames):
     problems = []
     if 'player_profile' in frames:
         known = set(frames['player_profile']['user_id'])
-        for name in ['player_library', 'player_genres', 'recommendations', 'bundles']:
+        for name in ['player_library', 'player_genres', 'recommendations', 'bundles', 'player_segments']:
             if name in frames:
                 n = int((~frames[name]['user_id'].isin(known)).sum())
                 if n:
@@ -581,6 +619,15 @@ def _cross_table_problems(frames):
                      | (profile['library_unplayed_games'] != counts['unplayed'])).sum())
             if n:
                 problems.append(f'player_library: library counts differ from player_profile for {n} players')
+    if 'player_segments' in frames and 'segments' in frames:
+        unknown = sorted(set(frames['player_segments']['segment']) - set(frames['segments']['segment']))
+        if unknown:
+            problems.append(f'player_segments: groups not in segments {unknown[:5]}')
+    if games is not None and 'co_play_rules' in frames:
+        rules = frames['co_play_rules']
+        n = int((~(rules['antecedent_item_id'].isin(by_id.index) & rules['consequent_item_id'].isin(by_id.index))).sum())
+        if n:
+            problems.append(f'co_play_rules: {n} rules with games not in games')
     models = frames.get('models')
     if models is not None and not models.empty:
         known = set(models['model'])
@@ -639,7 +686,7 @@ def _settings_problems(settings, frames):
 def validate_tables(tables: dict) -> dict:
     """Problems per table name for a dict of name -> pyarrow Table, plus 'cross-table'."""
     result = {name: validate_table(name, table) for name, table in tables.items()}
-    frames = {name: to_frame(table) for name, table in tables.items() if name in TABLES and not result[name]}
+    frames = {name: to_frame(table) for name, table in tables.items() if name in ALL_TABLES and not result[name]}
     result['cross-table'] = _cross_table_problems(frames)
     return result
 
@@ -649,17 +696,18 @@ def table_path(folder, name) -> Path:
 
 
 def validate_folder(folder=None) -> dict:
-    """Problems per table for a data folder (the configured one by default). Missing tables are problems."""
+    """Problems per table for a data folder (the configured one by default). A missing table is a problem, except an
+    optional one; those are listed only when they are there."""
     folder = Path(folder) if folder is not None else data_dir()
     tables, result = {}, {}
-    for name in TABLES:
+    for name in ALL_TABLES:
         path = table_path(folder, name)
         if path.is_file():
             tables[name] = pq.read_table(path)
-        else:
+        elif name in TABLES:
             result[name] = [f'{name}: missing file {path}']
     result.update(validate_tables(tables))
-    return {name: result[name] for name in [*TABLES, 'cross-table']}
+    return {name: result[name] for name in [*ALL_TABLES, 'cross-table'] if name in result}
 
 
 def read_table(folder, name, validate=True) -> pd.DataFrame:

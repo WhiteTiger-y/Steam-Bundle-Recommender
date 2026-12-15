@@ -12,9 +12,11 @@ per game, prices, the co-play rules and the settings. No player IDs. It stays
 under data/, which Git ignores. Needs pandas and pyarrow; no Spark or Java.
 """
 import argparse
+import hashlib
 import json
 import sys
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +43,14 @@ class LiveModel:
     games: pd.DataFrame     # features/game_popularity + genres_clean, in popularity order
     genres: pd.DataFrame    # genre, population_share, population_like_rate
     rules: pd.DataFrame     # FP-Growth rules (models/bundle_rules.RULE_COLUMNS)
+
+    @cached_property
+    def compatibility(self):
+        """Co-play and genre bonuses for the bundle builder (models/bundles.Compatibility), built once."""
+        from models.bundles import Compatibility
+        games = self.games[self.games['can_bundle'].astype(bool)]
+        return Compatibility(games.set_index('item_id')['genres_clean'], self.rules,
+                             self.settings['config']['non_taste_genres'])
 
 
 def popularity_order(games: pd.DataFrame) -> pd.DataFrame:
@@ -102,10 +112,18 @@ def build(run_dir, out_dir) -> dict:
 
 def load(folder) -> LiveModel:
     folder = Path(folder)
+    settings = json.loads((folder / SETTINGS).read_text(encoding='utf-8'))
+    if settings.get('dataset') == '2026':
+        if not settings['run_id'].startswith('2026-') or settings['als']['option'] != 'log_hours':
+            raise ValueError('Invalid 2026 model settings')
+        for table in TABLES:
+            actual = hashlib.sha256((folder / f'{table}.parquet').read_bytes()).hexdigest()
+            if actual != settings['files'][table]:
+                raise ValueError(f'Unexpected 2026 table: {table}')
     t = {table: pd.read_parquet(folder / f'{table}.parquet') for table in TABLES}
     factors = t['item_factors']
     t['signals']['game_minutes'] = t['signals']['game_minutes'].map(np.asarray)
-    return LiveModel(settings=json.loads((folder / SETTINGS).read_text(encoding='utf-8')),
+    return LiveModel(settings=settings,
                      item_ids=factors['item_id'].astype(str).to_numpy(dtype=object),
                      item_vecs=np.vstack(factors['features']).astype(np.float32),
                      **{table: t[table] for table in TABLES if table != 'item_factors'})

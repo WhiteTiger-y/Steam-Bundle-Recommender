@@ -175,3 +175,51 @@ def test_summary_counts_lesser_known_games():
     assert out['m']['with_lesser_known'] == 1.0
     assert out['m']['fits_own_budget'] == 1.0
     assert out['m']['lesser_known_share_of_games'] == round(2 / 3, 4)
+
+
+# --- co-play and genre bonuses -----------------------------------------------------------
+
+GENRES = pd.Series({'g0': ['Action'], 'g1': ['Action'], 'g2': ['Action'], 'g3': ['Action', 'Early Access'],
+                    'g4': ['Action', 'RPG'], 'g5': None})
+PAIRS = pd.DataFrame({'antecedent_item_id': ['g3', 'other'], 'consequent_item_id': ['g0', 'g0']})
+
+
+def picks(rule_bonus, genre_bonus, low=0, high=100):
+    items, prices, anchor, gem = candidates([(10, 'popular', True)] + [(10, 'mid', False)] * 5)
+    compat = bundles.Compatibility(GENRES, PAIRS, ['Early Access'], rule_bonus, genre_bonus)
+    found = bundles.player_bundles(items, prices, anchor, gem, low, high, 0.0, n_bundles=1, target_size=3, compat=compat)
+    return list(found[0]['positions'])
+
+
+def test_bonuses_move_up_co_play_partners_and_new_genres():
+    assert picks(0, 0) == [0, 1, 2]           # no bonus: the model's order
+    assert picks(5, 0) == [0, 3, 1]           # g3 has a rule with the anchor, whichever way the rule points
+    assert picks(0, 5) == [0, 4, 1]           # g4 brings RPG; Early Access (g3) is not variety
+    assert picks(10, 5) == [0, 3, 4]          # the rule first, then the new genre
+    assert picks(1, 0) == [0, 1, 2]           # one place is not enough to pass g1 and g2
+
+
+def test_bonuses_never_break_the_budget():
+    items, prices, anchor, gem = candidates([(10, 'popular', True), (10, 'mid', False), (10, 'mid', False),
+                                             (90, 'mid', False)])
+    compat = bundles.Compatibility(GENRES, PAIRS, (), 100, 100)
+    found = bundles.player_bundles(items, prices, anchor, gem, 0, 40, 0.0, n_bundles=1, compat=compat)
+    assert list(found[0]['positions']) == [0, 1, 2] and not found[0]['widened']
+
+
+def test_zero_bonuses_give_the_plain_builder():
+    rng = np.random.default_rng(0)
+    n = 60
+    items = np.array([f'g{i}' for i in range(n)], dtype=object)
+    prices, gem = rng.integers(2, 40, n).astype(float), rng.random(n) < 0.7
+    genres = pd.Series({i: ['Action'] for i in items})
+    compat = bundles.Compatibility(genres, PAIRS, (), 0, 0)
+    for low, high in [(0, 50), (39, 80), (60, 70)]:
+        plain = bundles.player_bundles(items, prices, ~gem, gem, low, high, 0.25)
+        same = bundles.player_bundles(items, prices, ~gem, gem, low, high, 0.25, compat=compat)
+        assert [list(b['positions']) for b in plain] == [list(b['positions']) for b in same]
+
+
+def test_has_rule_looks_at_every_pair():
+    compat = bundles.Compatibility(GENRES, PAIRS)
+    assert compat.has_rule(['g1', 'g0', 'g3']) and not compat.has_rule(['g1', 'g2', 'unknown'])

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steam Bundle Recommender</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%2357068c' d='M0 0h8v8H0z'/%3E%3Cpath fill='%23ffb238' d='M3 1h2v3H3z'/%3E%3Cpath fill='%23fff' d='M2 4h4v1H2zM3 5h2v2H3z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="world" aria-hidden="true"></canvas>
+
+<header class="hud">
+  <span class="hud-name">NYU Tandon, Big Data</span>
+  <nav id="levels" aria-label="Levels"></nav>
+  <button id="sound" type="button" aria-pressed="false">Sound off</button>
+</header>
+
+<main>
+  <section class="scene" id="start" data-name="Start" data-len="1.5" data-beats="0">
+    <div class="stage">
+      <div class="title-block">
+        <h1>Steam<br>Bundle<br>Recommender</h1>
+        <p class="lead">Which game will you love next, and which hidden ones belong in the bundle with it?</p>
+        <p class="press">Scroll to start</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" id="backlog" data-name="The backlog" data-len="3.2" data-beats=".42,.95">
+    <div class="stage two">
+      <div class="swap">
+        <div class="say" data-in="0" data-out=".5">
+          <h2><span id="unplayed">0</span> of every 100 games people own have never been played</h2>
+          <p>We started with 88,000 Australian Steam players and 5 million owned games. Over a third of those games were never even opened.</p>
+        </div>
+        <div class="say" data-in=".56">
+          <h2>So we score what people played, not what they bought</h2>
+          <p>Each game a player owns earns points as proof that they liked it. Never opened means no points.</p>
+        </div>
+      </div>
+      <div class="swap">
+        <canvas id="shelf" class="pix" data-in="0" data-out=".5" role="img" aria-label="100 game cartridges. 36 switch off: never played."></canvas>
+        <div id="xp" class="xp" data-in=".56"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" id="line" data-name="The pipeline" data-len="3.2" data-beats=".95">
+    <div class="stage">
+      <div class="say wide" data-in=".3">
+        <h2>Eleven stops from raw data to bundles</h2>
+        <p>Our whole pipeline runs in PySpark, from the raw Steam files to the bundles. Each stop is one step.</p>
+      </div>
+      <div id="strip" class="strip" data-in=".34"></div>
+    </div>
+  </section>
+
+  <section class="scene" id="sprites" data-name="Taste sprites" data-len="4" data-beats=".2,.52,.95">
+    <div class="stage two">
+      <div class="swap">
+        <div class="say" data-in="0" data-out=".28">
+          <h2>To our model, Portal 2 is 64 numbers</h2>
+          <p>ALS, trained in Spark, learns them from who played what. It never sees the title, the trailer or the genre.</p>
+        </div>
+        <div class="say" data-in=".32" data-out=".6">
+          <h2>64 numbers make an 8 by 8 sprite</h2>
+          <p>Orange is a high number, teal is a negative one. Every game gets a sprite, and so does every player.</p>
+        </div>
+        <div class="say" data-in=".66">
+          <h2>Games for the same people look alike</h2>
+          <p>Nobody told the model that these games are related. It worked that out from play. Point at a sprite to compare it with the rest.</p>
+        </div>
+      </div>
+      <div class="swap">
+        <div id="hero-sprite" class="hero-sprite" data-in="0" data-out=".62"></div>
+        <div id="pairs" class="pairs" data-in=".66"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" id="coop" data-name="Co-op mode" data-len="3" data-beats=".2,.95">
+    <div class="stage two">
+      <div class="say">
+        <h2>New players start in co-op</h2>
+        <p>With one known game, a sprite is mostly guesswork. So our Blend model lets popular games carry you, then hands over control as you play.</p>
+        <div class="trust">
+          <label for="played"><b id="played-n">0</b> games played</label>
+          <input id="played" type="range" min="0" max="60" value="0">
+          <div class="trust-bar" aria-hidden="true"><i id="trust-you"></i><i id="trust-all"></i></div>
+          <div class="trust-key"><span id="trust-you-t"></span><span id="trust-all-t"></span></div>
+        </div>
+      </div>
+      <figure class="chart">
+        <figcaption>Hidden game found in 20 guesses, when we know only a few games</figcaption>
+        <div id="cold"></div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="scene" id="scores" data-name="High scores" data-len="3.6" data-beats=".2,.55,.95">
+    <div class="stage two">
+      <div class="say">
+        <h2>One hidden game, 20 guesses, 59,356 players</h2>
+        <p id="crowd-say"></p>
+        <canvas id="crowd" class="pix" role="img" aria-label="100 players; the lit ones are those whose hidden game was found"></canvas>
+      </div>
+      <div class="board">
+        <h3>High scores</h3>
+        <ol id="board"></ol>
+        <p>We hid one game per player and ran this test once, after every choice was locked. The small numbers are 95% ranges.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene" id="dark" data-name="Lights on" data-len="3.8" data-beats=".2,.55,.95">
+    <div class="stage two dark-stage">
+      <div class="say">
+        <h2 id="dark-h"></h2>
+        <p id="dark-p"></p>
+        <p class="fine">Each square is one of the 11,790 games we can recommend. Their positions are random.</p>
+      </div>
+      <canvas id="catalog" role="img" aria-label="Map of 11,790 games, lighting up as each model recommends them"></canvas>
+    </div>
+  </section>
+
+  <section class="scene" id="loot" data-name="The loot" data-len="3.6" data-beats=".16,.6,.96">
+    <div class="stage">
+      <div class="say wide">
+        <h2>One game you know, three you probably missed</h2>
+        <p>This is a real bundle for a real, anonymous player from our data.</p>
+      </div>
+      <div class="chest-row">
+        <canvas id="chest" class="pix" aria-hidden="true"></canvas>
+        <div id="example" class="cards"></div>
+      </div>
+      <div id="example-price" class="receipt" data-in=".66"></div>
+    </div>
+  </section>
+
+  <section class="scene flat" id="try" data-name="Your turn" data-len="1" data-beats="0">
+    <div class="stage">
+      <div id="ask" class="ask">
+        <div>
+          <h2>Wanna try?</h2>
+          <p>Paste your Steam profile link. We draw your taste sprite and open your loot.</p>
+          <form id="form" autocomplete="off">
+            <label for="account">Steam profile link or ID</label>
+            <div class="slot"><input id="account" name="account" type="text" spellcheck="false" placeholder="steamcommunity.com/id/yourname"><button class="go" type="submit">Open my loot</button></div>
+          </form>
+          <p id="try-note" class="note" role="status"></p>
+          <p class="fine">Your game details must be public on Steam. We don’t save your link or your library.</p>
+          <button id="test-player" class="quiet" type="button">No volunteers? Use our test player</button>
+        </div>
+        <canvas id="you" class="pix you" width="8" height="8" aria-hidden="true"></canvas>
+      </div>
+      <div id="result" class="result" hidden></div>
+    </div>
+  </section>
+
+  <section class="scene" id="season" data-name="Season 2026" data-len="2.4" data-beats=".9">
+    <div class="stage two">
+      <div class="say">
+        <h2>That was season two: the 2026 model</h2>
+        <p>The 2016 data is our graded experiment. For live accounts we trained a second model, which can suggest 5,793 games released since then.</p>
+        <p>On 702 accounts it had never seen, every version of it beat recommending popular games. With newer games, the best one found almost twice as many.</p>
+      </div>
+      <figure class="chart">
+        <figcaption>Hidden game found in 20 guesses, 702 new accounts</figcaption>
+        <div class="key"><span class="k-all">All games</span><span class="k-new">Released after 2016</span></div>
+        <div id="season-chart"></div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="scene" id="end" data-name="NYU Tandon" data-len="1.7" data-beats="1">
+    <div class="stage two end">
+      <div class="say">
+        <h2>Continue?</h2>
+        <p>We showed we can find games people play. We haven’t shown they would buy the bundle: that needs real players and real prices.</p>
+        <p>Games almost nobody owns are still hard. Next, we would teach the model to read tags and descriptions.</p>
+        <p class="actions"><a class="go" id="full-app" href="http://localhost:8501" target="_blank" rel="noopener">Open the full app</a><button id="again" class="quiet" type="button">Play again</button></p>
+        <p id="app-note" class="note" role="status"></p>
+      </div>
+      <dl class="credits">
+        <dt>Ken Chen</dt><dd>Cleaning, bundles, 2026 model</dd>
+        <dt>Yashas Mittal</dt><dd>Models and testing</dd>
+        <dt>Lucas Wang</dt><dd>Web app</dd>
+        <dt>Data</dt><dd>UCSD Steam dataset</dd>
+      </dl>
+    </div>
+  </section>
+</main>
+<script src="data.js"></script>
+<script src="world.js"></script>
+<script src="show.js"></script>
+</body>
+</html>

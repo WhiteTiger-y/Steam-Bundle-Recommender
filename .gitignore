@@ -12,3 +12,25 @@ artifacts/
 spark-warehouse/
 metastore_db/
 derby.log
+
+# macOS and Windows junk
+__MACOSX/
+._*
+Thumbs.db
+desktop.ini
+
+# Office lock files (created while a document is open)
+~$*
+
+# Virtual environments and local secrets
+venv/
+.env
+.streamlit/secrets.toml
+
+# App exports and live models belong in data/, shared on the team Drive
+/app_export*/
+/app_live*/
+*.zip
+
+# Local tool settings
+.claude/

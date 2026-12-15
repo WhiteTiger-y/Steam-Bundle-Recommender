@@ -51,11 +51,19 @@ def display_reasons(rows: pd.DataFrame, games: pd.DataFrame) -> list:
     return reasons
 
 
+def display_genres(table, ids, games):
+    if 'release_year' in games:
+        years = games.set_index('item_id').release_year
+        table['Genres'] = [f'{year} · {genre}' if pd.notna(year) else genre
+                           for year, genre in zip(ids.map(years), table['Genres'])]
+
+
 def bundle_games(bundle: pd.DataFrame, games: pd.DataFrame) -> list:
     """One bundle's games in position order (app.bundles.bundle_table, plus the item IDs)."""
     bundle = bundle.sort_values('position', kind='stable')
     ids = bundle['item_id']
     table = bundle_table(bundle, games).assign(Why=display_reasons(bundle, games))
+    display_genres(table, ids, games)
     return [GameView(item_id=str(i), name=r['Game'], genres=r['Genres'], price=r['Price'], why=r['Why'],
                      anchor=bool(r['Anchor']), gem=bool(r['Hidden gem']))
             for i, r in zip(ids, table.to_dict('records'))]
@@ -64,6 +72,7 @@ def bundle_games(bundle: pd.DataFrame, games: pd.DataFrame) -> list:
 def recommended_games(rows: pd.DataFrame, games: pd.DataFrame) -> list:
     """A recommendation list in its order (app.recommendations.list_table, plus the item IDs)."""
     table = list_table(rows, games).assign(Why=display_reasons(rows, games))
+    display_genres(table, rows.item_id, games)
     return [GameView(item_id=str(i), name=r['Game'], genres=r['Genres'], price=r['Price'], why=r['Why'],
                      gem=bool(r['Hidden gem']), rank=int(r['Rank']))
             for i, r in zip(rows['item_id'], table.to_dict('records'))]
@@ -130,18 +139,24 @@ def game_rows(games: list, images: bool) -> str:
     return f'<div role="list">{"".join(game_row(g, images) for g in games)}</div>'
 
 
-def bundle_card(rank: int, games: list, summary: BundleSummary, images: bool) -> str:
+def bundle_card(rank: int, games: list, summary: BundleSummary, images: bool, tier=None) -> str:
     """A whole bundle: its games, why they go together, the budget and the price."""
-    counts = Counter(g for game in games for g in game.genres.split(', ') if g and g != '–')
+    counts = Counter(g for game in games for g in game.genres.split(' · ', 1)[-1].split(', ') if g and g != '–')
     theme = ' & '.join(g for g, _ in counts.most_common(2))
     title = f'Bundle {rank}' + (f' · {escape(theme)}' if theme else '')
     gems = f' · {summary.gems} discovery pick{"s" if summary.gems != 1 else ""}' if summary.gems else ''
     together = (f'<div class="sb-together"><b>Why these go together</b>{escape(summary.bundle_reason)}</div>'
                 if summary.bundle_reason else '')
     status = 'sb-ok' if summary.fits and not summary.widened else 'sb-warn'
+    headline = _without_icon(budget_text(summary))
+    note = budget_source_text(summary)
+    if tier:
+        status = 'sb-ok'
+        headline = f'{tier} · {money(summary.bundle_price / summary.games)} per game'
+        note = 'Average price after the simulated discount'
     return (f'<section class="sb-card"><h3>{title}<small>{summary.games} games{gems}</small></h3>'
-            f'<div class="sb-buy"><div><div class="{status}">{escape(_without_icon(budget_text(summary)))}</div>'
-            f'<div class="sb-note">{escape(budget_source_text(summary))}</div></div>'
+            f'<div class="sb-buy"><div><div class="{status}">{escape(headline)}</div>'
+            f'<div class="sb-note">{escape(note)}</div></div>'
             f'<div class="sb-buy-right"><span class="sb-note">You save {escape(money(summary.saving))}</span>'
             f'{price_block(summary)}</div></div>'
             f'{together}{game_rows(games, images)}</section>')

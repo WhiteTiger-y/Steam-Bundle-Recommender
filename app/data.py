@@ -16,7 +16,7 @@ it, and it is gone when the session ends.
 import pandas as pd
 import streamlit as st
 
-from app.contract import ContractError, RunSettings, read_table, run_settings
+from app.contract import ContractError, RunSettings, read_table, run_settings, table_path
 from app.settings import data_dir
 
 PLAYER_KEY = 'player_id'
@@ -38,10 +38,17 @@ def live_account():
     return st.session_state.get(LIVE_KEY)
 
 
+def using_2026() -> bool:
+    account = live_account()
+    return bool(account and account.dataset == '2026' and chosen_player() == account.user_id)
+
+
 def with_live(name: str, table: pd.DataFrame) -> pd.DataFrame:
     """``table`` plus this session's Steam account rows, if there are any."""
     account = live_account()
     rows = account.tables.get(name) if account else None
+    if account and account.dataset == '2026' and name != 'player_profile':
+        return rows if using_2026() and rows is not None else table
     if rows is None or rows.empty:
         return table
     if name == 'games':
@@ -64,6 +71,13 @@ def load_or_stop(name: str, live: bool = True) -> pd.DataFrame:
         for problem in error.problems:
             st.write(f'- {problem}')
     st.stop()
+
+
+def load_optional(name: str) -> pd.DataFrame | None:
+    """An optional table (contract.OPTIONAL_TABLES), or None when this export does not have it."""
+    if not table_path(data_dir(), name).is_file():
+        return None
+    return load_or_stop(name, live=False)
 
 
 def run_settings_or_stop() -> RunSettings:

@@ -19,7 +19,7 @@ from app.recommendations import list_to_show, model_choices  # noqa: E402
 
 st.title('Featured')
 bundles = load_or_stop('bundles')
-examples = demo_players(load_or_stop('player_profile'), bundles)
+examples = demo_players(load_or_stop('player_profile', live=False), load_or_stop('bundles', live=False))
 if examples:
     if chosen_player() is None:
         choose_player(next(iter(examples.values())))
@@ -51,6 +51,8 @@ if with_bundles is not None:
         if shown.fell_back or not row['library_played_games']:
             st.caption(f'Using {with_bundles.labels[shown.model]} bundles. No personalized bundle is available.')
         first = shown.bundles[0]
+        if 'release_year' in games:
+            st.caption('2026 catalog snapshot · Simulated discount')
         st.html(ui.bundle_hero(ui.bundle_games(first, games), summarize(first, games), images))
         st.page_link(BUNDLES_PAGE, label='View bundle recommendations', icon=':material/arrow_forward:')
 

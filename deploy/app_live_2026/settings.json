@@ -1,0 +1,86 @@
+{
+  "run_id": "2026-02faff9dc0d1",
+  "revision": "3466fde01ee75553ad9cfa3f67a84f3969ae7694",
+  "hashes": {
+    "fronkon-3466fde.csv": "7a55eeb8ac47044029c1095c26a21a98d97a44722a747bf5f70e3b6bbcdb89d6",
+    "libraries.jsonl": "7c75b3be27fc3a27f58ed8eeb55a18f81511811f0e69dc6cc3d627c32be6f901",
+    "same_game_app_ids.csv": "64d62432911d067233e8c626284845bb9930c43565d615a40448557ffc8c84c4",
+    "item_role_overrides.csv": "5033266923c7191f57b23ef1a2c19042eea419ab4af53195ca700c4304affae1"
+  },
+  "games": 143482,
+  "raw": 2546258,
+  "mapped": 2307735,
+  "played": 1324179,
+  "active": 7122,
+  "played_titles": 26829,
+  "recent_plays": 673663,
+  "dataset": "2026",
+  "als": {
+    "rank": 64,
+    "reg_param": 0.05,
+    "alpha": 10,
+    "max_iter": 10,
+    "seed": 42,
+    "ratings": 1324179,
+    "train_seconds": 19.7,
+    "option": "log_hours",
+    "negative": 0.0
+  },
+  "config": {
+    "engagement_percentile_cutoff": 0.6,
+    "long_playtime_threshold_minutes": 120,
+    "preference_weights": {
+      "explicit_like": 1.0,
+      "both_playtime_signals": 0.7,
+      "long_playtime_relative_engagement": 0.4,
+      "played_low_evidence": 0.15,
+      "not_played": 0.0,
+      "explicit_not_like": 0.0
+    },
+    "non_taste_genres": [
+      "Early Access",
+      "Free to Play",
+      "Massively Multiplayer",
+      "Free To Play"
+    ],
+    "genre_shrinkage": 10,
+    "genre_score_clip": [
+      -1.0,
+      1.5
+    ],
+    "user_tier_edges": [
+      5,
+      20
+    ],
+    "popularity_band_edges": [
+      10,
+      100
+    ]
+  },
+  "minimum": 10,
+  "gem_strength": 1,
+  "gem_k": 10,
+  "blend_depth": 200,
+  "blend_k_weight": 20,
+  "discount": 0.2503,
+  "discount_source": "Simulated using the historical 2016 pipeline discount",
+  "default_budget": [
+    9.0,
+    40.0
+  ],
+  "models": {
+    "popularity": "global_popularity",
+    "genre": "genre_popularity",
+    "als": "als_2026",
+    "als_gem": "als_2026_discovery",
+    "blend": "blend_2026"
+  },
+  "files": {
+    "item_factors": "082a6e66ff9eeea65fec448139a1fecc2094cfc0f5a96d119f530d252e8440f1",
+    "signals": "1afdb6dae3dd5df7a1ad49cc79579277fa796f08e353e81ff6f2613df39c6061",
+    "catalog": "433495fd0a7b290d8e053b4c0521a20551ad41d3c6b7d5feaaa0b9ef37b964c3",
+    "games": "30ba98227cb4da36de19446476389710878fccea348479efbe70b1eac5313d05",
+    "genres": "0a7e1b774b97dd2b129f6102d4348269b00c17d58167890b998d605288729e8e",
+    "rules": "63089623eea85d31b4ac1d523a3f10d8f4c5632208aff94ac6d3431aff1e8634"
+  }
+}

@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
 import streamlit as st  # noqa: E402
 
 from app import ui  # noqa: E402
+from app.benchmarks import VIEWS, render_2026  # noqa: E402
 from app.bundles import PREFERRED_BUNDLE_MODEL
 from app.charts import model_bars, trade_off  # noqa: E402
 from app.comparison import (ANSWER_SET_HELP, ANSWER_SET_LABELS, DEFAULT_ANSWER_SET, DEFAULT_K,  # noqa: E402
@@ -32,6 +33,12 @@ MODEL_NOTES = {  # models/README.md; keys are Track B's model names
 }
 
 st.title('Comparison')
+view = st.segmented_control('Benchmark', VIEWS, default=VIEWS[0], label_visibility='collapsed')
+if view and view != VIEWS[0]:
+    render_2026(view)
+    st.stop()
+
+st.caption('Historical evaluation · 2016 snapshot only. Live Steam accounts are excluded.')
 st.caption('We chose models on validation data. The final test measures whether the top 20 suggestions '
            'recover a game hidden from each player’s history.')
 
@@ -40,7 +47,7 @@ if metrics.empty:
     st.info('This export has no evaluation results (table `metrics` is empty).')
     st.stop()
 run = run_settings_or_stop()
-models = load_or_stop('models')
+models = load_or_stop('models', live=False)
 names, labels = model_order(models, metrics)
 choices = model_choices(models)
 
