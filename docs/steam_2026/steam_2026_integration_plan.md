@@ -6,7 +6,7 @@
 
 A player pastes a public Steam profile link into **Library** and gets recommendations based on their current play history, including games released after 2016. Keep the frozen 2016 demo players, model comparison, and graded test results unchanged.
 
-The [FronkonGames catalog](https://huggingface.co/datasets/FronkonGames/steam-games-dataset) supplies game metadata. The [Steam library fetch](../extra_data/fetch_steam_libraries.py) supplies individual play histories. ALS needs both a trained factor for a game and evidence that the player played it to use that game for personalization. A catalog match alone does not guarantee an ALS match.
+The [FronkonGames catalog](https://huggingface.co/datasets/FronkonGames/steam-games-dataset) supplies game metadata. The [Steam library fetch](../../steam_2026/fetch_steam_libraries.py) supplies individual play histories. ALS needs both a trained factor for a game and evidence that the player played it to use that game for personalization. A catalog match alone does not guarantee an ALS match.
 
 ## Starting point
 
@@ -40,7 +40,7 @@ The current snapshot is enough to start a pilot. Measure coverage again after jo
 ## Track A · Catalog and player data
 
 - [ ] Pin the catalog revision and record the library snapshot date, input hashes, and a unique 2026 run ID. Keep later fetches separate from this run.
-- [ ] Build `extra_data/catalog_2026.py`. Map AppID, name, release date, price, genres, tags, and header image into a consistent schema. Normalize IDs as strings and preserve missing prices separately from free games.
+- [ ] Build `steam_2026/catalog_2026.py`. Map AppID, name, release date, price, genres, tags, and header image into a consistent schema. Normalize IDs as strings and preserve missing prices separately from free games.
 - [ ] Verify product type and release status. Exclude DLC, tools, soundtracks, unreleased products, and unresolved items from recommendations. A DLC count cannot identify the product type.
 - [ ] Deduplicate player–game pairs and retain all owned IDs, including unplayed games, for exclusion. Use positive playtime for training.
 - [ ] Report catalog matches, unmatched IDs, eligible games, and post-2016 coverage. Verify currency and discount semantics before using prices in bundles.
@@ -49,7 +49,7 @@ The current snapshot is enough to start a pilot. Measure coverage again after jo
 
 ## Track B · Training, evaluation, and bundles
 
-- [ ] Extend [als_2026.py](../extra_data/als_2026.py) to read the frozen inputs. Use the same log-hours transformation for training and live account scoring.
+- [ ] Extend [als_2026.py](../../steam_2026/als_2026.py) to read the frozen inputs. Use the same log-hours transformation for training and live account scoring.
 - [ ] Split eligible players' played games into training, validation, and test sets before computing popularity, candidate thresholds, or co-play rules. Keep a separate group of unseen players to test live fold-in.
 - [ ] Compare popularity and ALS on identical held-out games. Report Hit Rate@20, NDCG@20, catalog coverage, and the share of accounts with usable ALS history. Break out post-2016 results and state the denominators.
 - [ ] Choose minimum player counts, popularity bands, gem boost, and blend weights on validation data. Score the final configuration once on the 2026 test set. Keep these results separate from 2016.
@@ -69,12 +69,12 @@ The current snapshot is enough to start a pilot. Measure coverage again after jo
 
 ## Track C · Steam link integration
 
-The browser flow runs through [live_panel.py](../app/live_panel.py), [live_model.py](../app/live_model.py), and [live.py](../app/live.py). The frontend calls Python functions directly. A command-line model export alone will not update the app.
+The browser flow runs through [live_panel.py](../../app/live_panel.py), [live_model.py](../../app/live_model.py), and [live.py](../../app/live.py). The frontend calls Python functions directly. A command-line model export alone will not update the app.
 
 - [ ] Validate the 2026 package against its own manifest. Preserve the existing 2016 run checks. Keep live game metadata, model labels, and session state separate from the 2016 comparison tables.
 - [ ] Select the rating method from the model settings. Remove assumptions that every model uses 2016 preference weights, including the labels shown in Library.
 - [ ] Fetch the public library, map AppIDs, retain unknown titles for display, and compute the player's ALS vector from supported played games. Exclude every owned game and known equivalent edition.
-- [ ] Show the active model year, owned games matched to the catalog, and played games used by ALS. Explain when popularity takes over. Keep the [existing frontend setup](frontend.md) available for rehearsal.
+- [ ] Show the active model year, owned games matched to the catalog, and played games used by ALS. Explain when popularity takes over. Keep the [existing frontend setup](../frontend.md) available for rehearsal.
 
 ## Demo acceptance checklist
 

@@ -17,11 +17,11 @@ The 2026 extension lets a player use games released after 2016 to personalize re
 
 | Component | Delivered work |
 | --- | --- |
-| [Catalog preparation](../extra_data/catalog_2026.py) | Joined the [December 6 FronkonGames catalog](https://huggingface.co/datasets/FronkonGames/steam-games-dataset/blob/3466fde01ee75553ad9cfa3f67a84f3969ae7694/games.csv) to Steam libraries by AppID. Applied product filters, merged reviewed duplicate editions, and kept unplayed purchases for ownership checks. |
-| [Model training](../extra_data/train_live_2026.py) | Trained Spark implicit ALS with log-transformed playtime. Built separate evaluation and serving models. Mined 4,210 FP-Growth rules to explain pairs of games in bundles. |
-| [Evaluation](../extra_data/evaluate_live_2026.py) | Compared 36 parameter combinations on 702 validation accounts. Tested the selected settings on another 702 accounts excluded from training. |
-| [Model export](../extra_data/export_live_2026.py) | Packaged game vectors, catalog metadata, genre statistics, rules, and settings with file checksums. The package contains no player IDs. |
-| [Steam account integration](../app/live.py) | Added 2026 scoring and release years to the existing lookup flow. Separated live results from historical tables and retained popular recommendations for accounts without usable play history. |
+| [Catalog preparation](../../steam_2026/catalog_2026.py) | Joined the [December 6 FronkonGames catalog](https://huggingface.co/datasets/FronkonGames/steam-games-dataset/blob/3466fde01ee75553ad9cfa3f67a84f3969ae7694/games.csv) to Steam libraries by AppID. Applied product filters, merged reviewed duplicate editions, and kept unplayed purchases for ownership checks. |
+| [Model training](../../steam_2026/train_live_2026.py) | Trained Spark implicit ALS with log-transformed playtime. Built separate evaluation and serving models. Mined 4,210 FP-Growth rules to explain pairs of games in bundles. |
+| [Evaluation](../../steam_2026/evaluate_live_2026.py) | Compared 36 parameter combinations on 702 validation accounts. Tested the selected settings on another 702 accounts excluded from training. |
+| [Model export](../../steam_2026/export_live_2026.py) | Packaged game vectors, catalog metadata, genre statistics, rules, and settings with file checksums. The package contains no player IDs. |
+| [Steam account integration](../../app/live.py) | Added 2026 scoring and release years to the existing lookup flow. Separated live results from historical tables and retained popular recommendations for accounts without usable play history. |
 
 The training snapshot came from 7,981 successful library fetches. After mapping and cleaning, 7,122 active players contributed 1,324,179 played player–game pairs. Private libraries were unavailable, so the results describe this sample.
 
@@ -38,7 +38,7 @@ For each test account, we hid one played game and used the remaining library to 
 
 Boosted ALS recovered **77 of 339** post-2016 targets, compared with **40** for popularity. Blend achieved the highest overall ranking score. These results measure recovery of played games. Bundle purchases were not observed.
 
-In a separate offline replay, all 50 sampled active libraries received bundles. Across 218 bundles, one needed a wider budget. No recommendation or bundle included an owned game. The [Streamlit integration test](../tests/test_steam_2026.py) also used a simulated API response with four post-2016 games. All four contributed to the player's profile.
+In a separate offline replay, all 50 sampled active libraries received bundles. Across 218 bundles, one needed a wider budget. No recommendation or bundle included an owned game. The [Streamlit integration test](../../tests/test_steam_2026.py) also used a simulated API response with four post-2016 games. All four contributed to the player's profile.
 
 ## Run the demo
 

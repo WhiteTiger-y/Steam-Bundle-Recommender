@@ -53,7 +53,7 @@ Hits count the players whose hidden game appeared in any of their bundles. Diver
 
 **Hits fell in all six comparisons, while diversity rose by 3 to 5 percentage points.** The report should present this as a trade-off, not as an accuracy gain. Every account still received a complete set of bundles, with no owned or repeated games.
 
-The same bonus values are used for both years. On the 702 validation accounts they changed hits by between -7 and +5. They were not adjusted after the test result. The share of co-play pairs was not measured on the test accounts before the change. See the [bundle benchmark](bundle_benchmark_2026.md) for the full protocol.
+The same bonus values are used for both years. On the 702 validation accounts they changed hits by between -7 and +5. They were not adjusted after the test result. The share of co-play pairs was not measured on the test accounts before the change. See the [bundle benchmark](steam_2026/bundle_benchmark_2026.md) for the full protocol.
 
 ## 2. Insights page
 

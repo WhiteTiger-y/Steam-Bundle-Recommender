@@ -15,8 +15,8 @@ keeps public libraries, and:
 Ratings are log(1 + hours) for played games (the 2026 set has no reviews, so the
 2016 preference weights cannot be rebuilt). Nothing here touches the 2016 run.
 
-    python extra_data/als_2026.py                # defaults: rank 64, alpha 10, K 20
-    python extra_data/als_2026.py --alpha 20 --min-players 10
+    python steam_2026/als_2026.py                # defaults: rank 64, alpha 10, K 20
+    python steam_2026/als_2026.py --alpha 20 --min-players 10
 """
 import argparse
 import json
@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 from cleaning.common import load_config, start_spark
-from extra_data.fetch_steam_libraries import latest_records
+from steam_2026.fetch_steam_libraries import latest_records
 from models import als
 
 
@@ -114,7 +114,7 @@ def main(argv=None):
 
     owned, names = load_libraries(out_dir)
     if owned.empty:
-        sys.exit('No public libraries yet. Run extra_data/fetch_steam_libraries.py fetch first.')
+        sys.exit('No public libraries yet. Run steam_2026/fetch_steam_libraries.py fetch first.')
     games = games_table(owned, names, args.min_players, config['popularity_band_edges'])
     played = owned[owned['playtime_min'] > 0]
     print(f"Players: {owned['user_id'].nunique():,} | games: {len(games):,} "

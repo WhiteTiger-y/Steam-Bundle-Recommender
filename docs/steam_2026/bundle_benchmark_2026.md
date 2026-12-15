@@ -6,7 +6,7 @@ Open **Comparison → 2026 · Bundles** in Streamlit. Switch between the default
 
 We replay 702 test accounts excluded from the 2026 pilot fit. The benchmark checks that no held-out account occurs in the pilot ratings. It removes the single test target from each library before computing genre preferences, ownership exclusions and the ALS user vector. The scorer uses the pilot game factors, popularity counts and genre baselines. The selected settings come from validation.
 
-Each account receives up to three bundles per style for each model. Popular, ALS + discovery and Blend use the [same builder as the app](../app/live_bundles.py). The Popular baseline ranks by player count but receives the same genre adjustment for Explore and the same pricing rules. The ALS + discovery option uses unboosted ALS for Best Match and Budget, and boosted ALS for Explore. Blend uses the mixed ranking throughout. There are no manually selected likes or exclusions in this experiment.
+Each account receives up to three bundles per style for each model. Popular, ALS + discovery and Blend use the [same builder as the app](../../app/live_bundles.py). The Popular baseline ranks by player count but receives the same genre adjustment for Explore and the same pricing rules. The ALS + discovery option uses unboosted ALS for Best Match and Budget, and boosted ALS for Explore. Blend uses the mixed ranking throughout. There are no manually selected likes or exclusions in this experiment.
 
 The default scenario requests one Cheap, Medium and High option per style. The limited scenario requests three options in each style within the same $15–$25 window. Both use the simulated 25.03% discount. Each model starts with a fresh set of candidates. A game may appear in several models, but only once within a player's results for one model and scenario.
 
@@ -67,8 +67,8 @@ Bundle hit rate covers a variable number of games, so it cannot be directly comp
 From the repository root, install the full project requirements and use the frozen run folder containing the snapshot, pilot files, interactions, targets and individual evaluation results. No Steam key, Spark training job or serving refit is required.
 
 ```bash
-python -m extra_data.benchmark_bundles_2026 data/steam_2026/2026-02faff9dc0d1 app/benchmark_2026.json
+python -m steam_2026.benchmark_bundles_2026 data/steam_2026/2026-02faff9dc0d1 app/benchmark_2026.json
 python -m pytest -q tests/test_bundle_benchmark_2026.py tests/test_app_comparison.py
 ```
 
-The [report](../app/benchmark_2026.json) contains aggregate values only. The dashboard reads this fixed report without fetching any player's Steam library. Regenerate it after a change to ranking, eligibility or bundle construction. Timings depend on hardware and system load.
+The [report](../../app/benchmark_2026.json) contains aggregate values only. The dashboard reads this fixed report without fetching any player's Steam library. Regenerate it after a change to ranking, eligibility or bundle construction. Timings depend on hardware and system load.

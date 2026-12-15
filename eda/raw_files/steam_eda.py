@@ -22,7 +22,7 @@ from matplotlib.ticker import FuncFormatter
 def project_root(start=None):
     start = Path(start or Path.cwd()).resolve()
     for path in [start, *start.parents]:
-        if (path / 'notebooks/eda/steam_eda.py').exists():
+        if (path / 'eda/raw_files/steam_eda.py').exists():
             return path
     raise FileNotFoundError('Open this notebook from inside the Steam-Bundle-Recommender project.')
 

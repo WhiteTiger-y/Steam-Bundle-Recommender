@@ -65,11 +65,11 @@ flowchart TD
 
 | Component | Responsibility |
 |---|---|
-| [Exploratory notebooks](../notebooks/) | Inspect missing fields, ownership, playtime, popularity, prices and relationships between files. |
+| [Exploratory notebooks](../eda/) | Inspect missing fields, ownership, playtime, popularity, prices and relationships between files. |
 | [Historical cleaning](../cleaning/) | Resolve product identities, construct user signals and freeze the evaluation split. |
 | [Evaluation harness](../evaluation/harness.py) | Score historical rankings with common metrics and player groups. |
 | [Models](../models/) | Train ALS, score candidates, combine rankings, build bundles and generate explanations. |
-| [2026 extension](../extra_data/) | Collect libraries, prepare a newer catalog, evaluate new accounts and export serving artifacts. |
+| [2026 extension](../steam_2026/) | Collect libraries, prepare a newer catalog, evaluate new accounts and export serving artifacts. |
 | [App](../app/) | Load validated tables, manage the selected player and render recommendations. |
 | [Tests](../tests/) | Check data contracts, model behavior, bundle constraints and user interactions. |
 
@@ -89,9 +89,9 @@ We distinguish explicit likes from inferred engagement. In the historical config
 
 ### 3.3 Live data pipeline
 
-The [library collector](../extra_data/fetch_steam_libraries.py) revisited Steam accounts from the historical cohort. Of 29,274 attempted accounts, 7,981 returned usable library responses. After catalog mapping, 7,122 players had at least one played game. This is a selected sample of players whose libraries were accessible.
+The [library collector](../steam_2026/fetch_steam_libraries.py) revisited Steam accounts from the historical cohort. Of 29,274 attempted accounts, 7,981 returned usable library responses. After catalog mapping, 7,122 players had at least one played game. This is a selected sample of players whose libraries were accessible.
 
-The [2026 catalog builder](../extra_data/catalog_2026.py) reads the [pinned FronkonGames CSV](https://huggingface.co/datasets/FronkonGames/steam-games-dataset/tree/3466fde01ee75553ad9cfa3f67a84f3969ae7694). It checks AppID uniqueness, parses dates and tags, removes unsuitable products and joins the catalog to library records. It prefers a positive initial price, then falls back to the catalog price. Zero is accepted as free only with supporting free-to-play metadata.
+The [2026 catalog builder](../steam_2026/catalog_2026.py) reads the [pinned FronkonGames CSV](https://huggingface.co/datasets/FronkonGames/steam-games-dataset/tree/3466fde01ee75553ad9cfa3f67a84f3969ae7694). It checks AppID uniqueness, parses dates and tags, removes unsuitable products and joins the catalog to library records. It prefers a positive initial price, then falls back to the catalog price. Zero is accepted as free only with supporting free-to-play metadata.
 
 | Snapshot stage | Count | Meaning |
 |---|---:|---|
@@ -110,7 +110,7 @@ This explains why a catalog with over 140,000 game groups produces roughly 10,00
 
 The 2026 preparation stage imports name classification, software genres and DLC rules from [game_rules.py](../cleaning/game_rules.py). It reads the same [manual product corrections](../cleaning/reference/item_role_overrides.csv) and [edition mappings](../cleaning/reference/same_game_app_ids.csv). The mapping table determines which AppIDs may be treated as the same game.
 
-We wrote new ingestion, date parsing, price processing and interaction aggregation for the newer schemas. The [library loader](../extra_data/als_2026.py) deduplicates player–AppID pairs. The catalog builder maps them to canonical games and sums minutes across equivalent editions. The live pipeline does not execute the three historical cleaning notebooks end to end.
+We wrote new ingestion, date parsing, price processing and interaction aggregation for the newer schemas. The [library loader](../steam_2026/als_2026.py) deduplicates player–AppID pairs. The catalog builder maps them to canonical games and sums minutes across equivalent editions. The live pipeline does not execute the three historical cleaning notebooks end to end.
 
 ## 4. Training and ranking
 
@@ -215,9 +215,9 @@ Across 59,356 test players, ALS recovered the most hidden games. Blend gave up 1
 
 ### 6.2 New-account test
 
-The [2026 training script](../extra_data/train_live_2026.py) excludes entire validation and test accounts from the pilot fit. It hides one played game per held-out account and uses the remaining history to estimate that player's vector. This procedure is called **fold-in**. It keeps trained game factors fixed.
+The [2026 training script](../steam_2026/train_live_2026.py) excludes entire validation and test accounts from the pilot fit. It hides one played game per held-out account and uses the remaining history to estimate that player's vector. This procedure is called **fold-in**. It keeps trained game factors fixed.
 
-The [evaluation script](../extra_data/evaluate_live_2026.py) searches 36 combinations of minimum player count, discovery strength and Blend history constant. Validation Blend NDCG@20 selects the configuration, with boosted coverage breaking ties. The test uses 702 separate accounts, 8,872 eligible pilot games and 339 hidden targets involving games released after 2016. Ineligible targets count as misses.
+The [evaluation script](../steam_2026/evaluate_live_2026.py) searches 36 combinations of minimum player count, discovery strength and Blend history constant. Validation Blend NDCG@20 selects the configuration, with boosted coverage breaking ties. The test uses 702 separate accounts, 8,872 eligible pilot games and 339 hidden targets involving games released after 2016. Ineligible targets count as misses.
 
 | Model | Hit@20 | NDCG@20 | Coverage | Hit@20 on post-2016 targets |
 |---|---:|---:|---:|---:|
@@ -242,7 +242,7 @@ The [Streamlit entry point](../app/Home.py) combines two data sources. The histo
 | Store → Featured | Preview the default bundle, individual picks and discovery selections. |
 | Store → Recommended Games | Compare the available individual rankings and read game-level reasons. |
 | Store → Bundle Recommendations | Switch ranking models, browse styles and set optional preferences in the live sidebar. |
-| Comparison | Switch between the 2016 experiment and the 2026 model and [bundle benchmarks](bundle_benchmark_2026.md). Live requests leave these metrics unchanged. |
+| Comparison | Switch between the 2016 experiment and the 2026 model and [bundle benchmarks](steam_2026/bundle_benchmark_2026.md). Live requests leave these metrics unchanged. |
 | Insights | See player groups, games often played together and pipeline run time. Each tab needs its optional table in the export. |
 | About | Check the export, run identity and table validation. |
 
@@ -295,14 +295,14 @@ The [repository instructions](../README.md#running-the-pipeline) and [model exec
 Use a frozen `data/steam_2026/libraries.jsonl` and the pinned `data/steam_2026/fronkon-3466fde.csv`. Stop collection before preparing the snapshot. Use the run directory printed by the first command if it differs from the recorded example.
 
 ```bash
-python -m extra_data.catalog_2026
+python -m steam_2026.catalog_2026
 run=data/steam_2026/2026-02faff9dc0d1
-python -m extra_data.train_live_2026 "$run"
-python -m extra_data.evaluate_live_2026 "$run"
-python -m extra_data.export_live_2026 "$run" data/app_live_2026_new
+python -m steam_2026.train_live_2026 "$run"
+python -m steam_2026.evaluate_live_2026 "$run"
+python -m steam_2026.export_live_2026 "$run" data/app_live_2026_new
 ```
 
-The [exporter](../extra_data/export_live_2026.py) requires a fresh destination. Check `snapshot.json`, `validation_grid.json` and `results.json` in the run folder. To serve the new package, point `STEAM_APP_LIVE_DIR` at `data/app_live_2026_new` and restart the app. Keep the historical export configured separately.
+The [exporter](../steam_2026/export_live_2026.py) requires a fresh destination. Check `snapshot.json`, `validation_grid.json` and `results.json` in the run folder. To serve the new package, point `STEAM_APP_LIVE_DIR` at `data/app_live_2026_new` and restart the app. Keep the historical export configured separately.
 
 ## 9. Verification and limitations
 

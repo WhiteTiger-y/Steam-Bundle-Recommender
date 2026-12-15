@@ -9,14 +9,14 @@ format as the 2016 one. The 2016 snapshot stays the project's main data set; the
 Usage (from the repository root, with your own key in an environment variable):
 
     # PowerShell:  $env:STEAM_API_KEY = "<your key>"
-    python extra_data/fetch_steam_libraries.py fetch      # resumable; stops below the daily limit
-    python extra_data/fetch_steam_libraries.py status     # progress so far
-    python extra_data/fetch_steam_libraries.py build      # write raw/australian_users_items.json.gz
+    python steam_2026/fetch_steam_libraries.py fetch      # resumable; stops below the daily limit
+    python steam_2026/fetch_steam_libraries.py status     # progress so far
+    python steam_2026/fetch_steam_libraries.py build      # write raw/australian_users_items.json.gz
 
 Team collection (each person, own key, own computer, a different slice):
 
-    python extra_data/fetch_steam_libraries.py fetch --shard 2/3
-    python extra_data/fetch_steam_libraries.py merge teammate1.jsonl teammate3.jsonl   # then build
+    python steam_2026/fetch_steam_libraries.py fetch --shard 2/3
+    python steam_2026/fetch_steam_libraries.py merge teammate1.jsonl teammate3.jsonl   # then build
 
 Rules it follows:
 - One call per second by default and at most `--max-calls` per run (default 95,000),

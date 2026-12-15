@@ -1,4 +1,4 @@
-"""Prepare an isolated 2026 snapshot. Run from the repo root with python -m extra_data.catalog_2026."""
+"""Prepare an isolated 2026 snapshot. Run from the repo root with python -m steam_2026.catalog_2026."""
 import hashlib
 import json
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from cleaning.game_rules import DLC_SPEC, SOFTWARE_GENRES, name_role
-from extra_data.als_2026 import load_libraries
+from steam_2026.als_2026 import load_libraries
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'data/steam_2026'

@@ -10,7 +10,7 @@ PySpark. The pipeline runs top to bottom through these folders:
 3. **Models** (`models/`): ALS, its gem boost and blend, the final test, bundles
    and co-play rules, player groups and list variety (see
    [models/README.md](models/README.md); results are [below](#results)).
-4. **Exploratory analysis** (`notebooks/`): what is in each file and how the
+4. **Exploratory analysis** (`eda/`): what is in each file and how the
    files relate.
 5. **Demo app** (`app/`): a Streamlit app that shows players, their
    recommendations, bundles and the model comparison, from exported Parquet
@@ -45,16 +45,20 @@ evaluation/
 └── 01_popularity_baselines.ipynb
 models/                       ALS, gem boost, blend, recommendations, bundles, co-play rules, player groups
 app/                          demo web app (Streamlit) on exported tables; mock data in app/mock_data/
-extra_data/                   optional 2026 libraries for the same players (separate data set)
-notebooks/
-├── eda/                      one notebook per raw data file
-└── relations_of_data/        how the files relate (one row per game)
+steam_2026/                   2026 extension: fetch today's libraries, 2026 catalog, train/evaluate/export the live model
+deploy/                       app tables and the 2026 model for Streamlit Community Cloud
+eda/                          exploratory analysis (not part of the pipeline)
+├── raw_files/                one notebook per raw data file
+├── relations/                how the files relate (one row per game)
+└── archive/                  early v1 notebooks, replaced by cleaning/ (kept for reference)
 config/local.example.json     every setting; copy to config/local.json to override
 tests/                        pytest, one file per step
 tools/                        build notebooks from their .py sources; execute them; time each stage
 Dockerfile, docker-compose.yml   run the app or the pipeline in a container
-docs/                         design notes and plans (Word)
-└── presentation/             slides, report and their charts; web/ is the scroll presentation
+docs/                         project guide, data contract, frontend guide
+├── steam_2026/               2026 extension: plan, training, benchmark, delivery summary
+├── reports/                  team write-ups (Word)
+└── presentation/             slides, speaking script and charts; web/ is the scroll presentation
 ```
 
 Data stays out of Git, under `data/`:
@@ -174,7 +178,7 @@ the catalog and to serve players ALS knows little or nothing about.
 Every number and its source file: [Track B numbers](docs/presentation/track_b_numbers.md).
 Slides and charts: [docs/presentation/](docs/presentation/). The 2026 model uses
 other players and another catalog, so its scores are not comparable with these:
-see [2016 vs 2026](docs/model_training_2016_vs_2026.md).
+see [2016 vs 2026](docs/steam_2026/model_training_2016_vs_2026.md).
 
 ## App
 
@@ -289,11 +293,11 @@ environment (the one test that needs Spark is then skipped). After changing
 
 The EDA notebooks answer two questions before any model is built:
 
-1. **What is in each data file?** One notebook per raw file (`notebooks/eda/`).
+1. **What is in each data file?** One notebook per raw file (`eda/raw_files/`).
 2. **How do the files relate to each other?** Correlations across files and a
-   hidden-gem score (`notebooks/relations_of_data/`).
+   hidden-gem score (`eda/relations/`).
 
-### Per-file EDA (`notebooks/eda/`)
+### Per-file EDA (`eda/raw_files/`)
 
 | Notebook | File | What it shows |
 |---|---|---|
@@ -303,7 +307,7 @@ The EDA notebooks answer two questions before any model is built:
 | `eda_australian_user_reviews` | `australian_user_reviews.json.gz` | 59K reviews: reviews per user, recommend split, reviews over time, review length, helpfulness |
 | `eda_steam_reviews` | `steam_reviews.json.gz` | 7.8M worldwide reviews: time trends, reviewer hours and library size, review length, products, reviewers |
 
-### Relations between files (`notebooks/relations_of_data/`)
+### Relations between files (`eda/relations/`)
 
 | Notebook | Question |
 |---|---|
@@ -364,7 +368,7 @@ Raw files are read in place and never modified. Slow scans are cached in
 | `steam_reviews_full.pkl` | `eda_steam_reviews` | 5-10 minutes (1.3 GB file) |
 | `australian_users_items.pkl` | `eda_australian_users_items` | about 2 minutes |
 | `game_names.pkl` | the review notebooks | seconds |
-| `relations_*.pkl` | `relations_of_data` notebooks | seconds when the EDA caches exist |
+| `relations_*.pkl` | `eda/relations` notebooks | seconds when the EDA caches exist |
 | `hidden_gems.parquet` | `06_hidden_gems` | seconds |
 
 Run the EDA notebooks first; the relations notebooks reuse their caches (and

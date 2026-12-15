@@ -28,7 +28,7 @@ This distinction explains why the two test scores cannot establish which version
 
 A library tells us what someone owns. It does not tell us whether they enjoyed each title. Both pipelines keep owned games out of recommendations, including games with zero minutes. Only positive evidence contributes to the learned preference signal.
 
-The [historical cleaning pipeline](../cleaning/03_user_cleaning.py) combines playtime with explicit reviews. The [2026 catalog builder](../extra_data/catalog_2026.py) joins current libraries to the newer catalog by AppID, merges reviewed editions and sums their playtime. It reuses [product classification rules](../cleaning/game_rules.py) and [reviewed mappings](../cleaning/reference/) from the original project.
+The [historical cleaning pipeline](../../cleaning/03_user_cleaning.py) combines playtime with explicit reviews. The [2026 catalog builder](../../steam_2026/catalog_2026.py) joins current libraries to the newer catalog by AppID, merges reviewed editions and sums their playtime. It reuses [product classification rules](../../cleaning/game_rules.py) and [reviewed mappings](../../cleaning/reference/) from the original project.
 
 Of 7,981 successful library fetches, 7,122 players had usable playtime after mapping. Their interactions produced 26,829 game vectors in the serving model. We require at least ten sampled players for a title to enter the recommendation pool. That leaves **9,995 eligible games**, including 5,793 released after 2016.
 
@@ -49,7 +49,7 @@ For example, a player may spend 50 hours in a game and still leave a negative re
 
 ### 2026 — log-transformed playtime
 
-The Steam library endpoint supplies ownership and playtime without equivalent review labels. We calculate the positive interaction strength with the same transformation during [training](../extra_data/train_live_2026.py) and [live scoring](../models/recommend_steam_id.py).
+The Steam library endpoint supplies ownership and playtime without equivalent review labels. We calculate the positive interaction strength with the same transformation during [training](../../steam_2026/train_live_2026.py) and [live scoring](../../models/recommend_steam_id.py).
 
 ```python
 rating = np.log1p(playtime_minutes / 60)
@@ -107,11 +107,11 @@ For eligible players with at least five played games, we reserve one validation 
 
 For a five-game example, the model might train on *GTA V*, *CS:GO* and *Portal 2*. We use *Skyrim* for validation and reserve *Fallout 4* for the final test. A hit occurs if the hidden target appears in the first 20 recommendations.
 
-The project also includes a [separate cold-start experiment](../models/02_als_cold_start.py) that tests how predictions change with one, three, five, ten or all available games. Its results are separate from the main historical test.
+The project also includes a [separate cold-start experiment](../../models/02_als_cold_start.py) that tests how predictions change with one, three, five, ten or all available games. Its results are separate from the main historical test.
 
 ### 2026 — hold out entire accounts
 
-The [split function](../extra_data/train_live_2026.py) selects validation and test accounts from players with at least five played titles. Each group receives approximately 10% of that eligible population. Players with shorter histories stay in training.
+The [split function](../../steam_2026/train_live_2026.py) selects validation and test accounts from players with at least five played titles. Each group receives approximately 10% of that eligible population. Players with shorter histories stay in training.
 
 | Group | Active accounts | How the data is used |
 |---|---:|---|
@@ -126,7 +126,7 @@ This simulates a new account with existing play history. All 702 test accounts h
 
 ## 5. How fold-in handles a new Steam profile
 
-The [fold-in implementation](../models/als.py) solves one ALS user update against fixed game vectors. Loading a profile does not retrain the catalog.
+The [fold-in implementation](../../models/als.py) solves one ALS user update against fixed game vectors. Loading a profile does not retrain the catalog.
 
 1. Fetch the player's public library and map AppIDs to canonical games.
 2. Retain the full ownership set for filtering. Select played titles that have learned game vectors.
@@ -197,7 +197,7 @@ The 2026 model gives popularity more influence at the same history length. These
 | Used for reported validation and test scores | Yes | No |
 | Used for live Steam profiles | No | Yes |
 
-The [training script](../extra_data/train_live_2026.py) produces both sets of factors. The [evaluation script](../extra_data/evaluate_live_2026.py) uses only the pilot factors to compare 36 ranking configurations on the validation accounts.
+The [training script](../../steam_2026/train_live_2026.py) produces both sets of factors. The [evaluation script](../../steam_2026/evaluate_live_2026.py) uses only the pilot factors to compare 36 ranking configurations on the validation accounts.
 
 | Ranking parameter | Values tested | Selected |
 |---|---|---:|
@@ -207,7 +207,7 @@ The [training script](../extra_data/train_live_2026.py) produces both sets of fa
 
 The 36 combinations reuse the same pilot fit. We selected the highest validation Blend NDCG@20, using boosted coverage to break ties. The winning validation NDCG@20 was **0.1119**.
 
-The [exporter](../extra_data/export_live_2026.py) pairs those settings with the serving factors. Because the serving fit includes the held-out accounts, evaluating it on those same accounts would compromise the independence of the test.
+The [exporter](../../steam_2026/export_live_2026.py) pairs those settings with the serving factors. Because the serving fit includes the held-out accounts, evaluating it on those same accounts would compromise the independence of the test.
 
 ## 8. What the test results show
 
@@ -265,10 +265,10 @@ All three personalized methods beat their own popularity baseline on Hit@20. The
 | Exclude a series or favor a genre | No | Filtering and bundle priorities |
 | Change budgets, price tiers or bundle counts | No | Bundle construction |
 
-The [live ranking code](../app/live.py) preserves the first 200 Blend results and extends the remaining ranking for bundle selection. The [bundle builder](../app/live_bundles.py) then applies style, price and uniqueness constraints. This extension supports flexible shopping preferences without changing the individual top-20 evaluation.
+The [live ranking code](../../app/live.py) preserves the first 200 Blend results and extends the remaining ranking for bundle selection. The [bundle builder](../../app/live_bundles.py) then applies style, price and uniqueness constraints. This extension supports flexible shopping preferences without changing the individual top-20 evaluation.
 
 ## 10. Reproducing the comparison
 
 The historical metrics come from `final_test/final_test.csv` in the frozen run. The selected historical ALS parameters are recorded in `chosen_models.json`. The 2026 run stores training parameters in `pilot/params.json` and `serving/params.json`, the validation search in `validation_grid.json` and the held-out scores in `results.json`. These large run directories are local artifacts and are excluded from Git.
 
-See the [project guide](steam_bundle_recommender_project_guide.md#8-running-and-rebuilding-the-project) for setup and rebuild commands, the [short comparison](model_training_2016_vs_2026.md) for a presentation reference, and the [frontend guide](frontend.md) for the live demo.
+See the [project guide](../project_guide.md#8-running-and-rebuilding-the-project) for setup and rebuild commands, the [short comparison](model_training_2016_vs_2026.md) for a presentation reference, and the [frontend guide](../frontend.md) for the live demo.
