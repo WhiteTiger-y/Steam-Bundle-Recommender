@@ -55,6 +55,29 @@ def season_2026():
     return [{'model': label.get(m, m), 'all': float(a), 'recent': float(r)} for m, a, r in rows]
 
 
+def pipeline_stops(run, load, quality, games):
+    """One fact per pipeline step, for the subway line."""
+    gem = pd.read_csv(run / 'models/gem_boost/gem_boost.csv').set_index('strength')['mid share']
+    chosen = load('models/blend/params.json')
+    baseline = load('evaluation/global_popularity__validation.json')['metrics']
+    popular = next(m['hit@20'] for m in baseline if m['players'] == 'all players' and m['answer_set'] == 'all')
+    lists = pd.read_csv(run / 'models/beyond_accuracy/lists.csv').set_index('model')
+    summary = load('models/bundles_summary.json')
+    return [
+        ['Load', f"{quality['ownership_pairs'] / 1e6:.1f}M", 'owned games read'],
+        ['Clean games', f"{games['recommendable_games']:,}", 'games we can recommend'],
+        ['Clean players', f"{load('reports/03_user_cleaning.json')['split_counts']['test']:,}", 'players with one game hidden'],
+        ['Baselines', f'{100 * popular:.0f}%', 'found by popular picks: the score to beat'],
+        ['ALS', str(load('models/als/params.json')['rank']), 'numbers learned for every game and player'],
+        ['New-player test', f"{load('models/als_cold_start/results.json')['stand_ins']:,}", 'players hidden from training'],
+        ['Discovery boost', f"{gem[chosen['gem_strength']] / gem[0]:.0f}x", 'as many lesser-known picks'],
+        ['Blend', str(chosen['k_weight']), 'games played before your taste counts half'],
+        ['Top 20 lists', f"{int(lists.loc['Blend (final)', 'players']):,}", 'players get 20 picks'],
+        ['Bundles', f"{summary['models_summary']['als_preference_weight_r64_a20_gem4']['bundles']:,}", 'bundles of hidden gems'],
+        ['Reasons', f"{summary['bundle_reason']['rules']:,}", 'played-together patterns'],
+    ]
+
+
 def main():
     run_id, run = find_run(load_config(ROOT), after='03_user_cleaning')
     models = run / 'models'
@@ -90,7 +113,7 @@ def main():
     show = {
         'run': run_id,
         'players': quality['users'], 'owned': quality['ownership_pairs'], 'unplayed': quality['zero_playtime_pairs'],
-        'stages': [{'name': s['stage'], 'seconds': s['seconds']} for s in load('reports/stage_runtimes.json')['stages']],
+        'stops': pipeline_stops(run, load, quality, games),
         'numbers': numbers, 'sprites': sprites,
         'cold': [{'known': int(n), 'als': r['K=0'], 'blend': r['K=10'], 'popular': r['popularity']}
                  for n, r in cold.iterrows()],

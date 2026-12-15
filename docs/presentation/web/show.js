@@ -60,22 +60,14 @@ const xpRows = XP.map(([label, value]) => {
 });
 
 // ---------- scene: the line ----------
-const STOPS = { '01_load_sources': 'Load', '02_game_cleaning': 'Clean games', '03_user_cleaning': 'Clean players',
-  '01_popularity_baselines': 'Baselines', '01_als': 'ALS', '02_als_cold_start': 'New-player test', '03_gem_boost': 'Discovery boost',
-  '04_blend': 'Blend', '05_recommendations': 'Top 20 lists', '07_bundles': 'Bundles', '08_bundle_rules': 'Reasons' };
-const total = D.stages.reduce((s, x) => s + x.seconds, 0);
-const strip = $('strip'), rail = el('div', 'rail'), clock = el('div', 'clock');
+const strip = $('strip'), rail = el('div', 'rail');
 rail.append(el('i')); strip.append(rail);
-let passed = 0;
-const stops = D.stages.map(s => {
-  passed += s.seconds;
-  const dot = el('div', 'stop'); dot.style.left = 100 * passed / total + '%';
-  dot.append(el('span', '', STOPS[s.name.split('/')[1]])); strip.append(dot);
-  return { at: passed / total, dot };
+const stops = D.stops.map(([name, value, what], i) => {
+  const stop = el('div', 'stop'), fact = el('p', 'fact');
+  fact.append(el('b', '', value), el('span', '', what));
+  stop.append(el('h3', '', name), el('i'), fact); strip.append(stop);
+  return { at: (i + .5) / D.stops.length, stop };
 });
-stops[0].dot.firstChild.style.translate = '-20px 0';
-stops.at(-2).dot.style.marginLeft = '-44px';   // the last stage takes 7 seconds: keep the two stops apart
-strip.append(clock);
 
 // ---------- scene: taste sprites ----------
 const hero = D.sprites[0], minus = s => s.replace('-', '−');
@@ -238,10 +230,9 @@ const DRAW = {
     });
   },
   line(p) {
-    const go = ramp(p, .42, .9), t = Math.round(go * total);
+    const go = ramp(p, .4, .92);
     strip.style.setProperty('--go', go);
-    clock.replaceChildren(el('small', '', 'minutes on a 10-core Mac'), `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
-    stops.forEach(s => s.dot.classList.toggle('on', go >= s.at - .0005));
+    stops.forEach(s => s.stop.classList.toggle('on', go >= s.at - .001));
   },
   sprites(p) {
     const k = ramp(p, .24, .48) * 1.07;

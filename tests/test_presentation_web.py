@@ -72,7 +72,7 @@ def test_words_on_the_page_match_the_data(show):
     catalog = show['catalog']
     assert round(catalog['blend'] / catalog['popular']) == 14 and round(catalog['als'] / catalog['popular']) == 9
     assert f"{catalog['games']:,}" in page and f"{show['season']['recent_games']:,}" in page
-    assert sum(s['seconds'] for s in show['stages']) < 20 * 60
+    assert [s[0] for s in show['stops']][:3] == ['Load', 'Clean games', 'Clean players'] and len(show['stops']) == 11
 
 
 def test_lookup_returns_the_bundles_without_the_account(site, monkeypatch, capfd):
