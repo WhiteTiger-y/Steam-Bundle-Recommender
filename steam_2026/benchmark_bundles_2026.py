@@ -12,8 +12,8 @@ import pandas as pd
 from app.live import genre_rows, player_lists
 from app.live_bundles import Preferences, STYLES, build_groups, price_tier
 from app.live_model import LiveModel
-from extra_data.evaluate_live_2026 import BANDS, DEPTH
-from extra_data.export_live_2026 import DISCOUNT, candidate_tables, genre_baselines
+from steam_2026.evaluate_live_2026 import BANDS, DEPTH
+from steam_2026.export_live_2026 import DISCOUNT, candidate_tables, genre_baselines
 
 MODELS = {'popularity': 'Popular', 'als_gem': 'ALS + discovery', 'blend': 'Blend'}
 SCENARIOS = {'default': Preferences(), 'limited': Preferences(minimum=15, maximum=25)}

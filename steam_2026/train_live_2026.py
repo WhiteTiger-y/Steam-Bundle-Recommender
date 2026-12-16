@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from cleaning.common import load_config, start_spark
-from extra_data.catalog_2026 import ROOT
+from steam_2026.catalog_2026 import ROOT
 from models import als, bundle_rules
 
 

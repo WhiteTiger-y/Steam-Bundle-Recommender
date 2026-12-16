@@ -18,7 +18,7 @@ import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import FuncFormatter
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'eda'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'raw_files'))
 import steam_eda as se  # noqa: E402  (shared loader, cache and chart style)
 
 # The steam_reviews crawl covers 2010-10-15 .. 2018-01-05.

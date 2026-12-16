@@ -7,8 +7,8 @@ import pytest
 from app import live_model, settings
 pytest.importorskip('pyspark')
 
-from extra_data.catalog_2026 import catalog
-from extra_data.train_live_2026 import split
+from steam_2026.catalog_2026 import catalog
+from steam_2026.train_live_2026 import split
 
 
 def test_catalog_filters_products_and_keeps_unknown_prices(tmp_path):

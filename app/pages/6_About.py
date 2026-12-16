@@ -54,7 +54,7 @@ def check(folder_text):
 
 problems = check(str(folder))
 if any(problems.values()):
-    st.error('Some tables break the data contract (docs/data_contract.md):')
+    st.error('Some tables break the data contract (app/data_contract.md):')
     for found in problems.values():
         for problem in found:
             st.write(f'- {problem}')

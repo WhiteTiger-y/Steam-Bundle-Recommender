@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('fetch_steam', ROOT / 'extra_data/fetch_steam_libraries.py')
+spec = importlib.util.spec_from_file_location('fetch_steam', ROOT / 'steam_2026/fetch_steam_libraries.py')
 fetch_steam = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fetch_steam)
 

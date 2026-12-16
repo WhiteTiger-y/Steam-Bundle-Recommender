@@ -114,7 +114,7 @@ def bundles(report):
 
 def render_2026(view):
     if not REPORT.is_file():
-        st.info('The 2026 benchmark report is missing. See docs/bundle_benchmark_2026.md to regenerate it.')
+        st.info('The 2026 benchmark report is missing. Regenerate it with python -m steam_2026.benchmark_bundles_2026 data/steam_2026/<run> app/benchmark_2026.json.')
         return
     report = json.loads(REPORT.read_text())
     test = report['individual']

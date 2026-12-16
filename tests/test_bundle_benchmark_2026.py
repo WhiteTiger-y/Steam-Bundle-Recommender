@@ -11,7 +11,7 @@ from app.benchmarks import REPORT, VIEWS
 
 def test_denominators_and_no_results():
     pytest.importorskip('pyspark')
-    from extra_data.benchmark_bundles_2026 import Preferences, record, summary
+    from steam_2026.benchmark_bundles_2026 import Preferences, record, summary
 
     counts, seen = Counter(), set()
     prefs = Preferences(minimum=15, maximum=25)
@@ -33,7 +33,7 @@ def test_denominators_and_no_results():
 
 def test_reports_violations():
     pytest.importorskip('pyspark')
-    from extra_data.benchmark_bundles_2026 import Preferences, record
+    from steam_2026.benchmark_bundles_2026 import Preferences, record
 
     counts = Counter()
     rows = [dict(item_id=i, bundle_rank=1, bundle_price=30, model='Blend') for i in 'abb']
@@ -47,7 +47,7 @@ def test_reports_violations():
 def test_pilot_rejects_leakage(tmp_path, monkeypatch):
     pytest.importorskip('pyspark')
     import pandas as pd
-    from extra_data import benchmark_bundles_2026 as bench
+    from steam_2026 import benchmark_bundles_2026 as bench
 
     monkeypatch.setattr(bench, 'candidate_tables', lambda *_: ({}, None))
     (tmp_path / 'pilot').mkdir()

@@ -1,6 +1,6 @@
-# extra_data/
+# steam_2026/
 
-For the catalog-backed Streamlit extension, see the [2016 and 2026 training comparison](../docs/model_training_2016_vs_2026.md).
+For the catalog-backed Streamlit extension, see the [2016 and 2026 training comparison](../docs/presentation/model_training_2016_vs_2026.md).
 It includes reproduction commands and the launch settings. The original `als_2026.py`
 experiment is separate from the new serving package.
 
@@ -22,16 +22,16 @@ pipeline, its split and its results are unchanged.
    ```
 3. Try 20 players first, then run the rest:
    ```powershell
-   python extra_data/fetch_steam_libraries.py fetch --limit 20
-   python extra_data/fetch_steam_libraries.py status
-   python extra_data/fetch_steam_libraries.py fetch
+   python steam_2026/fetch_steam_libraries.py fetch --limit 20
+   python steam_2026/fetch_steam_libraries.py status
+   python steam_2026/fetch_steam_libraries.py fetch
    ```
    About 88,000 players at one call per second takes about a day. Each run stops
    at 95,000 calls (under Steam's 100,000 a day). Stopping and restarting is safe:
    it continues where it left off.
 4. Write the 2016-format file:
    ```powershell
-   python extra_data/fetch_steam_libraries.py build
+   python steam_2026/fetch_steam_libraries.py build
    ```
    This creates `data/steam_2026/raw/australian_users_items.json.gz`.
 
@@ -48,8 +48,8 @@ With 3 people the job takes about 8 hours instead of 24.
    keep it in the team folder, never in Git or anywhere public).
 4. One person downloads the files and combines them, then builds:
    ```powershell
-   python extra_data/fetch_steam_libraries.py merge libraries_alex.jsonl libraries_sam.jsonl
-   python extra_data/fetch_steam_libraries.py build
+   python steam_2026/fetch_steam_libraries.py merge libraries_alex.jsonl libraries_sam.jsonl
+   python steam_2026/fetch_steam_libraries.py build
    ```
    Merging is safe to repeat; the newest record per player wins.
 
@@ -58,7 +58,7 @@ Never share or reuse someone else's key: one key per person.
 ## Train ALS on the 2026 set (knows recent games)
 
 ```powershell
-python extra_data/als_2026.py
+python steam_2026/als_2026.py
 python models/recommend_steam_id.py <your steam id> --data-set 2026
 ```
 

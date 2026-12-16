@@ -56,7 +56,7 @@ def list_to_show(recs: pd.DataFrame, user_id: str, model: str, default: str, top
     """The chosen model's list, or the default model's when the chosen one has none for this player.
 
     The ALS models have lists only for players with a liked training game
-    (docs/data_contract.md, recommendations); everyone has a default list. If
+    (app/data_contract.md, recommendations); everyone has a default list. If
     the default has none either, ``rows`` is empty and ``fell_back`` is False.
     """
     rows = player_list(recs, user_id, model, top)

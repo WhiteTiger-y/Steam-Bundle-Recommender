@@ -2,7 +2,7 @@
 
 Reads a run folder (normally a copy of the frozen run) with pandas and pyarrow
 and writes the tables of the data contract (``app/contract.py``,
-``docs/data_contract.md``) into one folder that the app reads. No Spark or Java
+``app/data_contract.md``) into one folder that the app reads. No Spark or Java
 is needed, so anyone with a copy of the run folder can run it:
 
     python -m app.export path/to/<run_id> --out data/app_export

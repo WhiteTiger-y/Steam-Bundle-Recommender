@@ -345,7 +345,7 @@ def test_data_dir_is_configurable(monkeypatch):
 
 
 def test_docs_name_every_table_and_column():
-    text = (ROOT / 'docs' / 'data_contract.md').read_text(encoding='utf-8')
+    text = (ROOT / 'app' / 'data_contract.md').read_text(encoding='utf-8')
     missing = [f'{t.name}.{c}' for t in contract.ALL_TABLES.values() for c in [t.name, *t.column_names]
                if f'`{c}`' not in text]
-    assert not missing, f'docs/data_contract.md does not mention {missing}'
+    assert not missing, f'app/data_contract.md does not mention {missing}'

@@ -24,7 +24,7 @@ The 2016 model remains the graded result. The 2026 extension scores a public Ste
 
 ### Catalog and sample limits
 
-The pinned CSV has 154,221 distinct AppIDs. The Parquet file at the same revision has 124,146 rows. We used the CSV. The [catalog builder](../extra_data/catalog_2026.py) applies release, genre, name, DLC category, and reviewed ID rules. It retains 143,482 game groups. These are heuristic classifications. Product type is not independently verified for every title.
+The pinned CSV has 154,221 distinct AppIDs. The Parquet file at the same revision has 124,146 rows. We used the CSV. The [catalog builder](../../steam_2026/catalog_2026.py) applies release, genre, name, DLC category, and reviewed ID rules. It retains 143,482 game groups. These are heuristic classifications. Product type is not independently verified for every title.
 
 Of 2,546,258 ownership records, 2,307,735 matched before edition merging. There were 673,663 positive interactions with post-2016 games. Only 7,981 of 29,274 attempted accounts returned libraries. Private profiles and the original cohort limit generalization. An account may own a title without playing it. Ownership excludes that title from recommendations but contributes no positive rating.
 
@@ -46,7 +46,7 @@ From the frozen run's `final_test/final_test.csv`. No historical training or mod
 
 ### New-account test · 702 players
 
-The [training script](../extra_data/train_live_2026.py) reserves 702 validation accounts and 702 separate test accounts with at least five played titles. The [evaluation script](../extra_data/evaluate_live_2026.py) tries 36 combinations of minimum players (5, 10, 20), boost (1, 2, 4), and blend K (2, 5, 10, 20). It selects by validation Blend NDCG@20, breaking ties by boosted coverage. Validation NDCG@20 was 0.1119.
+The [training script](../../steam_2026/train_live_2026.py) reserves 702 validation accounts and 702 separate test accounts with at least five played titles. The [evaluation script](../../steam_2026/evaluate_live_2026.py) tries 36 combinations of minimum players (5, 10, 20), boost (1, 2, 4), and blend K (2, 5, 10, 20). It selects by validation Blend NDCG@20, breaking ties by boosted coverage. Validation NDCG@20 was 0.1119.
 
 | Model | Hit@20 | NDCG@20 | Catalog coverage | Hit@20 on post-2016 targets |
 | --- | ---: | ---: | ---: | ---: |
@@ -76,17 +76,17 @@ Open **Library → Use a Steam account**. Confirm the 2026 label, paste a public
 **To rebuild**, place the pinned CSV at `data/steam_2026/fronkon-3466fde.csv` and the frozen library snapshot at `data/steam_2026/libraries.jsonl`. Stop collection while preparing the snapshot. Replace the example run ID with the ID printed by the first command if the input hashes differ.
 
 ```sh
-python -m extra_data.catalog_2026
+python -m steam_2026.catalog_2026
 run=data/steam_2026/2026-02faff9dc0d1
-python -m extra_data.train_live_2026 "$run"
-python -m extra_data.evaluate_live_2026 "$run"
-python -m extra_data.export_live_2026 "$run" data/app_live_2026
+python -m steam_2026.train_live_2026 "$run"
+python -m steam_2026.evaluate_live_2026 "$run"
+python -m steam_2026.export_live_2026 "$run" data/app_live_2026
 ```
 
-Use a fresh output directory for a new package. The [exporter](../extra_data/export_live_2026.py) refuses to overwrite an existing one. The snapshot hashes, validation grid, and scores are in `snapshot.json`, `validation_grid.json`, and `results.json` under the run folder. The serving package contains game-level tables and a settings manifest, without player IDs.
+Use a fresh output directory for a new package. The [exporter](../../steam_2026/export_live_2026.py) refuses to overwrite an existing one. The snapshot hashes, validation grid, and scores are in `snapshot.json`, `validation_grid.json`, and `results.json` under the run folder. The serving package contains game-level tables and a settings manifest, without player IDs.
 
 ## Verification and limits
 
 - A seeded offline replay of 50 active libraries produced 218 bundles across the available strategies. Each had 3–5 distinct games, one needed a wider budget, and no owned game appeared in a recommendation or bundle. Every Blend list contained a post-2016 title. This checks serving behavior on known accounts.
-- A [Streamlit integration test](../tests/test_steam_2026.py) replayed a simulated Steam response with four post-2016 titles against the trained package. All four contributed to fold-in. The original comparison remained isolated.
+- A [Streamlit integration test](../../tests/test_steam_2026.py) replayed a simulated Steam response with four post-2016 titles against the trained package. All four contributed to fold-in. The original comparison remained isolated.
 - No live Steam API key was available during verification. A fresh public account request remains to be confirmed. Very recent games with fewer than ten sample players cannot enter the ranked pool. A content model could address this gap.

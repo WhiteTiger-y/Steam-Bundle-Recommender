@@ -21,7 +21,7 @@ import pandas as pd
 from app.contract import anonymize_user_id, to_frame, validate_table
 from app.export import reason_texts, to_arrow
 from app.live_model import LiveModel
-from extra_data.fetch_steam_libraries import StopRun, default_opener, fetch_one
+from steam_2026.fetch_steam_libraries import StopRun, default_opener, fetch_one
 from models import als, bundle_rules, bundles, reasons
 from models.recommend_steam_id import library_ratings, resolve_steam_id
 

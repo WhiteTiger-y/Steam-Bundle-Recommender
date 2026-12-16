@@ -9,8 +9,8 @@ import pandas as pd
 from app.contract import popularity_bands
 from app.live_model import CONFIG_KEYS, TABLES, popularity_order
 from cleaning.common import load_config
-from extra_data.catalog_2026 import ROOT, digest
-from extra_data.evaluate_live_2026 import BANDS, DEPTH
+from steam_2026.catalog_2026 import ROOT, digest
+from steam_2026.evaluate_live_2026 import BANDS, DEPTH
 from models.bundles import budget_bands
 
 

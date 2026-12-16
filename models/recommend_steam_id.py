@@ -32,7 +32,7 @@ from pyspark.sql import functions as F
 
 from cleaning.common import find_run, load_config, start_spark
 from evaluation import harness
-from extra_data.fetch_steam_libraries import StopRun, default_opener, fetch_one
+from steam_2026.fetch_steam_libraries import StopRun, default_opener, fetch_one
 from models import als
 
 RESOLVE_URL = 'https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/'
@@ -112,11 +112,11 @@ def load_2016(spark, config, games):
 
 
 def load_2026(games):
-    """ALS trained on the 2026 libraries (extra_data/als_2026.py): app IDs are the item IDs."""
+    """ALS trained on the 2026 libraries (steam_2026/als_2026.py): app IDs are the item IDs."""
     out = ROOT / 'data' / 'steam_2026'
     model_dir = out / 'models' / 'als'
     if not (model_dir / 'params.json').exists():
-        sys.exit('No 2026 model yet. Run extra_data/als_2026.py after the fetch.')
+        sys.exit('No 2026 model yet. Run steam_2026/als_2026.py after the fetch.')
     fm = als.load_model(None, model_dir)
     table = pd.read_parquet(out / 'games.parquet')
     bands = table.assign(can_bundle=True, can_anchor=table['popularity_band'] == 'popular', list_price=np.nan)
@@ -136,7 +136,7 @@ def main(argv=None):
                         help='gem boost strength (default: the one chosen in models/03_gem_boost, else 0)')
     parser.add_argument('--save', action='store_true', help='write the picks to data/demo/<steam id>.csv')
     parser.add_argument('--data-set', choices=['2016', '2026'], default='2016',
-                        help='2016: the project model; 2026: the model from extra_data/als_2026.py (knows recent games)')
+                        help='2016: the project model; 2026: the model from steam_2026/als_2026.py (knows recent games)')
     args = parser.parse_args(argv)
     key = os.environ.get('STEAM_API_KEY', '').strip()
     if not key:
